@@ -1,65 +1,47 @@
-# MedScan-AI 🩺
+# VoiceGuard 🎙️
 
-Deri lezyonu (dermoskopik) görüntülerinden **iyi huylu / kötü huylu** sınıflandırması yapan hafif bir derin öğrenme sistemi. Neuropixel'deki MRI segmentasyon tecrübesini farklı bir medikal görüntüleme problemine (sınıflandırma + Grad-CAM açıklanabilirlik) taşıyan, tek başına tamamlanabilir bir portföy projesi.
+Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıflandıran bir derin öğrenme projesi. Model, mel-spektrogram üzerinde çalışan bir CNN ile MFCC istatistiklerini birleştirir.
 
-## 🎯 Amaç
-Doktorların/öğrencilerin karar destek amacıyla kullanabileceği, **açıklanabilir** (explainable) bir cilt kanseri ön tarama aracı geliştirmek.
-
-## 🧠 Mimari
-- Backbone: `EfficientNetB0` (transfer learning, ImageNet ağırlıkları)
-- Fine-tuning: son 30 katman açık, geri kalanı frozen
-- Açıklanabilirlik: Grad-CAM ile ısı haritası üretimi (modelin görüntünün hangi bölgesine baktığını gösterir)
-- Kayıp fonksiyonu: Focal Loss (sınıf dengesizliği için)
-
-## 📦 Veri Seti
-- [ISIC 2019/2020 Skin Lesion Dataset](https://challenge.isic-archive.com/) (herkese açık, ~25k görüntü)
-- Sınıflar: Melanoma, Nevus, Basal Cell Carcinoma, Benign Keratosis, vb.
-
-## 🛠 Teknoloji Yığını
-| Katman | Araç |
-|---|---|
-| Model | TensorFlow / Keras |
-| Eğitim ortamı | Google Colab (T4 GPU) |
-| Açıklanabilirlik | tf-keras-vis / Grad-CAM |
-| Arayüz | Streamlit |
-| Deploy | Hugging Face Spaces |
+## 🧠 Yaklaşım
+1. **Ön işleme** (`preprocessing.py`): Ses 16 kHz'e çevrilir, 4 saniyeye kırpılır veya doldurulur. 128 bantlı mel-spektrogram (0–1 normalize) ve 20 MFCC'nin ortalama + varyansı (40 boyutlu vektör) çıkarılır.
+2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
+3. **Eğitim** (`train.py`): Adam + CrossEntropy, %15 doğrulama ayrımı. En iyi doğrulama doğruluğundaki model `checkpoints/voiceguard.pt` olarak kaydedilir.
+4. **Çıkarım** (`infer.py`): Tek dosya için etiket ve olasılıklar.
+5. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
 
 ## 📁 Proje Yapısı
 ```
-medscan-ai/
-├── data/
-│   ├── raw/
-│   └── processed/
-├── notebooks/
-│   ├── 01_eda.ipynb
-│   ├── 02_train_efficientnet.ipynb
-│   └── 03_gradcam_analysis.ipynb
-├── src/
-│   ├── data_loader.py
-│   ├── model.py
-│   ├── train.py
-│   └── gradcam.py
-├── app/
-│   └── streamlit_app.py
-├── requirements.txt
-└── README.md
+├── preprocessing.py   # ses -> mel-spektrogram + MFCC
+├── dataset.py         # PyTorch Dataset (data/real, data/fake)
+├── model.py           # VoiceGuardNet: CNN + MFCC füzyonu
+├── train.py           # eğitim döngüsü
+├── infer.py           # tek dosya tahmini
+├── main.py            # FastAPI servisi
+└── requirements.txt
 ```
 
-## 🚀 Kurulum
+## 📦 Veri Formatı
+```
+data/
+├── real/*.wav
+└── fake/*.wav
+```
+
+## 🚀 Kurulum ve Çalıştırma
 ```bash
-git clone https://github.com/<kullanici-adi>/medscan-ai.git
-cd medscan-ai
 pip install -r requirements.txt
-python src/train.py --epochs 30 --batch-size 32
+
+# Eğitim
+python train.py --data-dir data --epochs 20 --batch-size 16
+
+# Tek dosya tahmini
+python infer.py ornek.wav
+
+# API
+uvicorn main:app --reload
 ```
 
-## 📊 Hedef Metrikler
-- Val Accuracy: ≥ %85
-- Val AUC: ≥ 0.90
-- Sensitivity (melanoma tespiti): ≥ %88 (yanlış negatif kritik)
-
-## ⚠️ Sorumluluk Reddi
-Bu araç **tanı koymaz**, yalnızca ön tarama/eğitim amaçlıdır. Klinik kullanım için değildir.
-
-## 📄 Lisans
-MIT
+## 🗺 Yol Haritası
+- [ ] Açık bir veri setinde (ör. ASVspoof) eğitip sonuçları paylaşmak
+- [ ] Confusion matrix ve ROC eğrisi eklemek
+- [ ] Veri artırma (gürültü, hız değişimi)
