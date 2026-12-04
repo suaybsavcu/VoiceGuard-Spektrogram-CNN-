@@ -1,7 +1,7 @@
 """VoiceGuard - Eğitim betiği.
 
 Kullanım:
-    python src/train.py --data-dir data --epochs 20 --batch-size 16
+    python train.py --data-dir data --epochs 20 --batch-size 16
 """
 import argparse
 

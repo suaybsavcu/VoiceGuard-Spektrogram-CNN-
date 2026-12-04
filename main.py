@@ -1,20 +1,18 @@
 """VoiceGuard - FastAPI servisi.
 
-Çalıştırma: uvicorn api.main:app --reload
+Çalıştırma: uvicorn main:app --reload
 """
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
 
-sys.path.append(str(Path(__file__).resolve().parent.parent / "src"))
-from infer import load_model, predict  # noqa: E402
+from infer import load_model, predict
 
 app = FastAPI(title="VoiceGuard API", description="Ses deepfake tespit servisi")
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / "checkpoints" / "voiceguard.pt"
+MODEL_PATH = Path(__file__).resolve().parent / "checkpoints" / "voiceguard.pt"
 model = None
 
 
