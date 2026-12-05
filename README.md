@@ -17,6 +17,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ├── train.py           # eğitim döngüsü
 ├── infer.py           # tek dosya tahmini
 ├── main.py            # FastAPI servisi
+├── tests/             # pytest birim testleri
 └── requirements.txt
 ```
 
@@ -39,6 +40,9 @@ python infer.py ornek.wav
 
 # API
 uvicorn main:app --reload
+
+# Testler (veri seti gerekmez, sentetik ses kullanır)
+pytest -q
 ```
 
 ## 🗺 Yol Haritası
