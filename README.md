@@ -6,8 +6,9 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 1. **Ön işleme** (`preprocessing.py`): Ses 16 kHz'e çevrilir, 4 saniyeye kırpılır veya doldurulur. 128 bantlı mel-spektrogram (0–1 normalize) ve 20 MFCC'nin ortalama + varyansı (40 boyutlu vektör) çıkarılır.
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
 3. **Eğitim** (`train.py`): Adam + CrossEntropy, %15 doğrulama ayrımı. En iyi doğrulama doğruluğundaki model `checkpoints/voiceguard.pt` olarak kaydedilir.
-4. **Çıkarım** (`infer.py`): Tek dosya için etiket ve olasılıklar.
-5. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
+4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1 ve macro F1. İstenirse JSON olarak kaydeder.
+5. **Çıkarım** (`infer.py`): Tek dosya için etiket ve olasılıklar.
+6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
 
 ## 📁 Proje Yapısı
 ```
@@ -15,6 +16,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ├── dataset.py         # PyTorch Dataset (data/real, data/fake)
 ├── model.py           # VoiceGuardNet: CNN + MFCC füzyonu
 ├── train.py           # eğitim döngüsü
+├── evaluate.py        # confusion matrix + precision/recall/F1
 ├── infer.py           # tek dosya tahmini
 ├── main.py            # FastAPI servisi
 ├── tests/             # pytest birim testleri
@@ -35,6 +37,9 @@ pip install -r requirements.txt
 # Eğitim
 python train.py --data-dir data --epochs 20 --batch-size 16
 
+# Test setinde değerlendirme (data_test/real, data_test/fake)
+python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt --output-json metrics.json
+
 # Tek dosya tahmini
 python infer.py ornek.wav
 
@@ -47,5 +52,6 @@ pytest -q
 
 ## 🗺 Yol Haritası
 - [ ] Açık bir veri setinde (ör. ASVspoof) eğitip sonuçları paylaşmak
-- [ ] Confusion matrix ve ROC eğrisi eklemek
+- [x] Confusion matrix ve sınıf bazlı metrikler (`evaluate.py`)
+- [ ] ROC eğrisi ve ROC-AUC eklemek
 - [ ] Veri artırma (gürültü, hız değişimi)

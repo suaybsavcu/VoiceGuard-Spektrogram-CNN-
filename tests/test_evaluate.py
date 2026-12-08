@@ -1,0 +1,54 @@
+"""Tests for the evaluation helpers in evaluate.py."""
+import numpy as np
+import pytest
+import torch
+from torch.utils.data import DataLoader, TensorDataset
+
+from evaluate import (
+    classification_metrics,
+    collect_predictions,
+    confusion_matrix,
+    format_confusion_matrix,
+)
+from infer import LABELS
+from model import VoiceGuardNet
+
+
+def test_confusion_matrix_counts():
+    cm = confusion_matrix([0, 0, 1, 1, 1], [0, 1, 1, 1, 0])
+    np.testing.assert_array_equal(cm, [[1, 1], [1, 2]])
+
+
+def test_metrics_match_hand_computed_values():
+    # true real: 1 correct, 1 -> fake ; true fake: 2 correct, 1 -> real
+    cm = np.array([[1, 1], [1, 2]])
+    m = classification_metrics(cm, LABELS)
+    assert m["accuracy"] == pytest.approx(3 / 5)
+    assert m["per_class"]["fake"]["precision"] == pytest.approx(2 / 3)
+    assert m["per_class"]["fake"]["recall"] == pytest.approx(2 / 3)
+    assert m["per_class"]["real"]["precision"] == pytest.approx(1 / 2)
+    assert m["per_class"]["real"]["support"] == 2
+    assert m["macro_f1"] == pytest.approx((0.5 + 2 / 3) / 2)
+
+
+def test_metrics_handle_missing_class_without_division_error():
+    cm = confusion_matrix([0, 0, 0], [0, 0, 0])
+    m = classification_metrics(cm, LABELS)
+    assert m["accuracy"] == 1.0
+    assert m["per_class"]["fake"] == {"precision": 0.0, "recall": 0.0, "f1": 0.0, "support": 0}
+
+
+def test_format_confusion_matrix_contains_labels_and_counts():
+    text = format_confusion_matrix(np.array([[3, 1], [0, 4]]), LABELS)
+    assert "real" in text and "fake" in text
+    assert text.splitlines()[1].split()[1:] == ["3", "1"]
+
+
+def test_collect_predictions_shapes():
+    torch.manual_seed(0)
+    model = VoiceGuardNet(mfcc_dim=40).eval()
+    ds = TensorDataset(torch.randn(5, 1, 128, 126), torch.randn(5, 40), torch.tensor([0, 1, 0, 1, 1]))
+    y_true, y_pred = collect_predictions(model, DataLoader(ds, batch_size=2))
+    np.testing.assert_array_equal(y_true, [0, 1, 0, 1, 1])
+    assert y_pred.shape == (5,)
+    assert set(y_pred.tolist()) <= {0, 1}
