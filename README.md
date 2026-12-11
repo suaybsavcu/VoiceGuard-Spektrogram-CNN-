@@ -5,7 +5,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ## 🧠 Yaklaşım
 1. **Ön işleme** (`preprocessing.py`): Ses 16 kHz'e çevrilir, 4 saniyeye kırpılır veya doldurulur. 128 bantlı mel-spektrogram (0–1 normalize) ve 20 MFCC'nin ortalama + varyansı (40 boyutlu vektör) çıkarılır.
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
-3. **Eğitim** (`train.py`): Adam + CrossEntropy, %15 doğrulama ayrımı. En iyi doğrulama doğruluğundaki model `checkpoints/voiceguard.pt` olarak kaydedilir.
+3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`). En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir.
 4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1 ve macro F1. İstenirse JSON olarak kaydeder.
 5. **Çıkarım** (`infer.py`): Tek dosya için etiket ve olasılıklar.
 6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
@@ -35,7 +35,7 @@ data/
 pip install -r requirements.txt
 
 # Eğitim
-python train.py --data-dir data --epochs 20 --batch-size 16
+python train.py --data-dir data --epochs 20 --batch-size 16 --val-ratio 0.15 --seed 42
 
 # Test setinde değerlendirme (data_test/real, data_test/fake)
 python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt --output-json metrics.json

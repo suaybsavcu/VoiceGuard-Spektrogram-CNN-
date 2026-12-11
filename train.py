@@ -4,13 +4,35 @@ Kullanım:
     python train.py --data-dir data --epochs 20 --batch-size 16
 """
 import argparse
+import os
+import random
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, random_split
 
 from dataset import VoiceDataset
 from model import VoiceGuardNet
+
+
+def set_seed(seed: int) -> None:
+    """Seed Python, NumPy and PyTorch so splits and training runs are reproducible."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def split_dataset(dataset, val_ratio: float = 0.15, seed: int = 42):
+    """Split a dataset into (train, val) with a fixed generator so the split is repeatable."""
+    if not 0.0 <= val_ratio < 1.0:
+        raise ValueError(f"val_ratio must be in [0, 1), got {val_ratio}")
+    val_size = int(val_ratio * len(dataset))
+    train_size = len(dataset) - val_size
+    generator = torch.Generator().manual_seed(seed)
+    return random_split(dataset, [train_size, val_size], generator=generator)
 
 
 def train():
@@ -20,15 +42,19 @@ def train():
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--output", type=str, default="checkpoints/voiceguard.pt")
+    parser.add_argument("--val-ratio", type=float, default=0.15)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+
+    set_seed(args.seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Cihaz: {device}")
 
     dataset = VoiceDataset(args.data_dir)
-    val_size = int(0.15 * len(dataset))
-    train_size = len(dataset) - val_size
-    train_set, val_set = random_split(dataset, [train_size, val_size])
+    if len(dataset) == 0:
+        raise SystemExit(f"No .wav files found under {args.data_dir}/real or {args.data_dir}/fake")
+    train_set, val_set = split_dataset(dataset, args.val_ratio, args.seed)
 
     train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True)
     val_loader = DataLoader(val_set, batch_size=args.batch_size)
@@ -37,7 +63,7 @@ def train():
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     criterion = nn.CrossEntropyLoss()
 
-    best_val_acc = 0.0
+    best_val_acc = -1.0  # first epoch always saves a checkpoint
 
     for epoch in range(args.epochs):
         model.train()
@@ -67,8 +93,9 @@ def train():
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
-            import os
-            os.makedirs("checkpoints", exist_ok=True)
+            out_dir = os.path.dirname(args.output)
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
             torch.save(model.state_dict(), args.output)
             print(f"  -> Yeni en iyi model kaydedildi (val_acc={val_acc:.4f})")
 
