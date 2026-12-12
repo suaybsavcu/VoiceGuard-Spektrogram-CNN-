@@ -1,4 +1,4 @@
-"""VoiceGuard - Değerlendirme betiği: confusion matrix ve sınıf bazlı metrikler.
+"""VoiceGuard - Değerlendirme betiği: confusion matrix, sınıf bazlı metrikler ve ROC-AUC.
 
 Kullanım:
     python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt
@@ -7,7 +7,7 @@ Kullanım:
 """
 import argparse
 import json
-from typing import Dict, Optional, Sequence
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -59,17 +59,60 @@ def format_confusion_matrix(cm: np.ndarray, labels: Dict[int, str]) -> str:
     return "\n".join(lines)
 
 
+def roc_curve(y_true: Sequence[int], y_score: Sequence[float]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute the ROC curve for binary labels (1 = positive class, here "fake").
+
+    Returns (fpr, tpr, thresholds). The curve starts at (0, 0) with threshold +inf and
+    each later point uses ``score >= threshold`` as the positive decision. Tied scores
+    are grouped into a single point, matching scikit-learn's behaviour.
+    """
+    y_true = np.asarray(y_true, dtype=np.int64)
+    y_score = np.asarray(y_score, dtype=np.float64)
+    if y_true.shape != y_score.shape:
+        raise ValueError(f"y_true and y_score must have the same shape, got {y_true.shape} and {y_score.shape}")
+    n_pos = int((y_true == 1).sum())
+    n_neg = int((y_true == 0).sum())
+    if n_pos == 0 or n_neg == 0:
+        raise ValueError("ROC needs at least one positive and one negative sample")
+
+    order = np.argsort(-y_score, kind="mergesort")
+    y_sorted, s_sorted = y_true[order], y_score[order]
+    # Index of the last element of each group of tied scores.
+    last_of_group = np.r_[np.where(np.diff(s_sorted))[0], len(s_sorted) - 1]
+    tps = np.cumsum(y_sorted)[last_of_group]
+    fps = (last_of_group + 1) - tps
+
+    tpr = np.r_[0.0, tps / n_pos]
+    fpr = np.r_[0.0, fps / n_neg]
+    thresholds = np.r_[np.inf, s_sorted[last_of_group]]
+    return fpr, tpr, thresholds
+
+
+def roc_auc(y_true: Sequence[int], y_score: Sequence[float]) -> float:
+    """Area under the ROC curve via the trapezoidal rule (0.5 = random, 1.0 = perfect)."""
+    fpr, tpr, _ = roc_curve(y_true, y_score)
+    return float(np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2.0))
+
+
 @torch.no_grad()
-def collect_predictions(model: torch.nn.Module, loader: DataLoader, device: str = "cpu"):
-    """Run the model over a loader and return (y_true, y_pred) as numpy arrays."""
-    y_true, y_pred = [], []
+def collect_predictions(model: torch.nn.Module, loader: DataLoader, device: str = "cpu",
+                        return_scores: bool = False):
+    """Run the model over a loader and return (y_true, y_pred) as numpy arrays.
+
+    With ``return_scores=True`` it also returns the softmax probability of class 1 ("fake")
+    for each sample, which is what ROC-AUC needs: (y_true, y_pred, y_score).
+    """
+    y_true, y_pred, y_score = [], [], []
     for mel, mfcc, label in loader:
         logits = model(mel.to(device), mfcc.to(device))
         y_pred.append(logits.argmax(dim=1).cpu().numpy())
+        y_score.append(torch.softmax(logits, dim=1)[:, 1].cpu().numpy())
         y_true.append(label.numpy())
     if not y_true:
-        return np.array([], dtype=np.int64), np.array([], dtype=np.int64)
-    return np.concatenate(y_true), np.concatenate(y_pred)
+        empty = (np.array([], dtype=np.int64), np.array([], dtype=np.int64))
+        return empty + (np.array([], dtype=np.float64),) if return_scores else empty
+    out = (np.concatenate(y_true), np.concatenate(y_pred))
+    return out + (np.concatenate(y_score),) if return_scores else out
 
 
 def main() -> None:
@@ -89,15 +132,21 @@ def main() -> None:
 
     model = load_model(args.checkpoint, device=device)
     loader = DataLoader(dataset, batch_size=args.batch_size)
-    y_true, y_pred = collect_predictions(model, loader, device)
+    y_true, y_pred, y_score = collect_predictions(model, loader, device, return_scores=True)
 
     cm = confusion_matrix(y_true, y_pred, num_classes=len(LABELS))
     metrics = classification_metrics(cm, LABELS)
     metrics["confusion_matrix"] = cm.tolist()
+    # ROC-AUC needs both classes in the test set; otherwise it is undefined.
+    metrics["roc_auc"] = roc_auc(y_true, y_score) if len(set(y_true.tolist())) == 2 else None
 
     print(f"Örnek sayısı: {len(y_true)}")
     print(format_confusion_matrix(cm, LABELS))
     print(f"\naccuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}")
+    if metrics["roc_auc"] is None:
+        print("roc_auc: tanımsız (test setinde iki sınıf da olmalı)")
+    else:
+        print(f"roc_auc (fake = pozitif): {metrics['roc_auc']:.4f}")
     for name, m in metrics["per_class"].items():
         print(f"{name:>5}  precision={m['precision']:.4f}  recall={m['recall']:.4f}  "
               f"f1={m['f1']:.4f}  support={m['support']}")

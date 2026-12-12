@@ -9,6 +9,8 @@ from evaluate import (
     collect_predictions,
     confusion_matrix,
     format_confusion_matrix,
+    roc_auc,
+    roc_curve,
 )
 from infer import LABELS
 from model import VoiceGuardNet
@@ -52,3 +54,39 @@ def test_collect_predictions_shapes():
     np.testing.assert_array_equal(y_true, [0, 1, 0, 1, 1])
     assert y_pred.shape == (5,)
     assert set(y_pred.tolist()) <= {0, 1}
+
+
+def test_roc_auc_perfect_and_inverted_scores():
+    y = [0, 0, 1, 1]
+    assert roc_auc(y, [0.1, 0.2, 0.8, 0.9]) == pytest.approx(1.0)
+    assert roc_auc(y, [0.9, 0.8, 0.2, 0.1]) == pytest.approx(0.0)
+
+
+def test_roc_auc_matches_hand_computed_value_with_ties():
+    # Pairs (pos, neg): 0.8>0.1, 0.8>0.4, 0.4==0.4 -> 0.5, 0.4>0.1  => 3.5 / 4
+    y = [0, 0, 1, 1]
+    scores = [0.1, 0.4, 0.4, 0.8]
+    assert roc_auc(y, scores) == pytest.approx(3.5 / 4)
+
+
+def test_roc_curve_starts_at_origin_and_ends_at_one():
+    fpr, tpr, thr = roc_curve([0, 1, 0, 1, 1], [0.3, 0.7, 0.5, 0.2, 0.9])
+    assert (fpr[0], tpr[0]) == (0.0, 0.0)
+    assert (fpr[-1], tpr[-1]) == (1.0, 1.0)
+    assert np.all(np.diff(fpr) >= 0) and np.all(np.diff(tpr) >= 0)
+    assert np.isinf(thr[0])
+
+
+def test_roc_requires_both_classes():
+    with pytest.raises(ValueError):
+        roc_auc([1, 1, 1], [0.2, 0.5, 0.9])
+
+
+def test_collect_predictions_returns_fake_probabilities():
+    torch.manual_seed(0)
+    model = VoiceGuardNet(mfcc_dim=40).eval()
+    ds = TensorDataset(torch.randn(4, 1, 128, 126), torch.randn(4, 40), torch.tensor([0, 1, 0, 1]))
+    y_true, y_pred, y_score = collect_predictions(model, DataLoader(ds, batch_size=3), return_scores=True)
+    assert y_score.shape == (4,)
+    assert np.all((y_score >= 0) & (y_score <= 1))
+    np.testing.assert_array_equal(y_pred, (y_score > 0.5).astype(int))
