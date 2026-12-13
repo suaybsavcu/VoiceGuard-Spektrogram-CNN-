@@ -3,7 +3,11 @@ import numpy as np
 import soundfile as sf
 import torch
 
-from infer import LABELS, load_model, predict
+import json
+
+import pytest
+
+from infer import LABELS, load_model, main, predict
 from model import VoiceGuardNet
 from preprocessing import SAMPLE_RATE
 
@@ -49,3 +53,36 @@ def test_predict_returns_valid_probabilities(tmp_path):
     assert set(result["probabilities"]) == set(LABELS.values())
     assert abs(sum(result["probabilities"].values()) - 1.0) < 1e-5
     assert result["confidence"] == max(result["probabilities"].values())
+
+
+def _write_tone(path, seconds=1):
+    t = np.arange(SAMPLE_RATE * seconds) / SAMPLE_RATE
+    sf.write(str(path), 0.5 * np.sin(2 * np.pi * 220 * t), SAMPLE_RATE)
+
+
+def test_load_model_missing_checkpoint_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load_model(str(tmp_path / "yok.pt"))
+
+
+def test_cli_json_output_for_multiple_files(tmp_path, capsys):
+    ckpt = tmp_path / "voiceguard.pt"
+    torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
+    files = [tmp_path / "a.wav", tmp_path / "b.wav"]
+    for f in files:
+        _write_tone(f)
+
+    code = main([str(f) for f in files] + ["--checkpoint", str(ckpt), "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert [r["file"] for r in out] == [str(f) for f in files]
+    assert all(r["label"] in LABELS.values() for r in out)
+
+
+def test_cli_returns_error_code_for_missing_inputs(tmp_path, capsys):
+    assert main([str(tmp_path / "x.wav"), "--checkpoint", str(tmp_path / "yok.pt")]) == 1
+
+    ckpt = tmp_path / "voiceguard.pt"
+    torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
+    assert main([str(tmp_path / "x.wav"), "--checkpoint", str(ckpt)]) == 1
+    assert "dosya bulunamadı" in capsys.readouterr().err

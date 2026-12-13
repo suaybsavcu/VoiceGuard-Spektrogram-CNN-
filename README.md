@@ -7,7 +7,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
 3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`). En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir.
 4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1 ve ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden). İstenirse JSON olarak kaydeder.
-5. **Çıkarım** (`infer.py`): Tek dosya için etiket ve olasılıklar.
+5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` seçenekleri.
 6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
 
 ## 📁 Proje Yapısı
@@ -17,7 +17,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ├── model.py           # VoiceGuardNet: CNN + MFCC füzyonu
 ├── train.py           # eğitim döngüsü
 ├── evaluate.py        # confusion matrix + precision/recall/F1 + ROC-AUC
-├── infer.py           # tek dosya tahmini
+├── infer.py           # tahmin CLI'ı (çoklu dosya, JSON çıktı)
 ├── main.py            # FastAPI servisi
 ├── tests/             # pytest birim testleri
 └── requirements.txt
@@ -40,8 +40,9 @@ python train.py --data-dir data --epochs 20 --batch-size 16 --val-ratio 0.15 --s
 # Test setinde değerlendirme (data_test/real, data_test/fake)
 python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt --output-json metrics.json
 
-# Tek dosya tahmini
+# Tahmin (bir veya birden fazla dosya; --json ile makine okunur çıktı)
 python infer.py ornek.wav
+python infer.py a.wav b.flac --checkpoint checkpoints/voiceguard.pt --json
 
 # API
 uvicorn main:app --reload
