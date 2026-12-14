@@ -1,0 +1,59 @@
+"""VoiceGuard - Waveform-level data augmentation for training.
+
+Augmentations are applied to the raw 16 kHz waveform *before* feature
+extraction, so the mel-spectrogram and MFCC branches see the same perturbed
+signal. They are only meant for the training split; validation and test
+audio stay untouched.
+"""
+from typing import Optional
+
+import numpy as np
+
+
+def add_noise(y: np.ndarray, rng: np.random.Generator, snr_db: float) -> np.ndarray:
+    """Add white Gaussian noise at the given signal-to-noise ratio (dB)."""
+    signal_power = float(np.mean(y ** 2))
+    if signal_power == 0.0:
+        return y.copy()
+    noise_power = signal_power / (10 ** (snr_db / 10))
+    noise = rng.normal(0.0, np.sqrt(noise_power), size=y.shape)
+    return (y + noise).astype(y.dtype)
+
+
+def random_gain(y: np.ndarray, rng: np.random.Generator, max_db: float = 6.0) -> np.ndarray:
+    """Scale the waveform by a random gain in [-max_db, +max_db] dB."""
+    gain_db = rng.uniform(-max_db, max_db)
+    return (y * (10 ** (gain_db / 20))).astype(y.dtype)
+
+
+def time_shift(y: np.ndarray, rng: np.random.Generator, max_fraction: float = 0.1) -> np.ndarray:
+    """Circularly shift the waveform by up to ``max_fraction`` of its length."""
+    max_shift = int(len(y) * max_fraction)
+    if max_shift == 0:
+        return y.copy()
+    shift = int(rng.integers(-max_shift, max_shift + 1))
+    return np.roll(y, shift)
+
+
+def augment_waveform(
+    y: np.ndarray,
+    rng: Optional[np.random.Generator] = None,
+    p: float = 0.5,
+    snr_range: tuple = (15.0, 35.0),
+) -> np.ndarray:
+    """Randomly apply noise, gain and time shift, each with probability ``p``.
+
+    The output always has the same length and dtype as the input, so it can be
+    fed straight into ``audio_to_melspectrogram`` / ``extract_mfcc_stats``.
+    """
+    if not 0.0 <= p <= 1.0:
+        raise ValueError(f"p must be in [0, 1], got {p}")
+    rng = rng if rng is not None else np.random.default_rng()
+    out = y.astype("float32", copy=True)
+    if rng.random() < p:
+        out = add_noise(out, rng, snr_db=float(rng.uniform(*snr_range)))
+    if rng.random() < p:
+        out = random_gain(out, rng)
+    if rng.random() < p:
+        out = time_shift(out, rng)
+    return out

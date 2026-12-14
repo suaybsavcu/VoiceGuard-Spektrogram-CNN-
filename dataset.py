@@ -4,7 +4,8 @@ from pathlib import Path
 import torch
 from torch.utils.data import Dataset
 
-from preprocessing import process_file
+from augment import augment_waveform
+from preprocessing import audio_to_melspectrogram, extract_mfcc_stats, load_audio
 
 
 class VoiceDataset(Dataset):
@@ -12,13 +13,19 @@ class VoiceDataset(Dataset):
     Beklenen klasör yapısı:
         data_dir/real/*.wav
         data_dir/fake/*.wav
+
+    Args:
+        data_dir: root folder containing ``real/`` and ``fake/``.
+        augment: if True, apply random waveform augmentation (noise, gain,
+            time shift) before feature extraction. Use only for training.
     """
 
-    def __init__(self, data_dir: str):
+    def __init__(self, data_dir: str, augment: bool = False):
         self.data_dir = Path(data_dir)
+        self.augment = augment
         self.samples = []
         for label, folder in enumerate(["real", "fake"]):  # real=0, fake=1
-            for f in (self.data_dir / folder).glob("*.wav"):
+            for f in sorted((self.data_dir / folder).glob("*.wav")):
                 self.samples.append((f, label))
 
     def __len__(self):
@@ -26,7 +33,11 @@ class VoiceDataset(Dataset):
 
     def __getitem__(self, idx):
         path, label = self.samples[idx]
-        mel, mfcc_stats = process_file(str(path))
+        y = load_audio(str(path))
+        if self.augment:
+            y = augment_waveform(y)
+        mel = audio_to_melspectrogram(y)
+        mfcc_stats = extract_mfcc_stats(y)
         mel_tensor = torch.tensor(mel).unsqueeze(0)  # (1, n_mels, time)
         mfcc_tensor = torch.tensor(mfcc_stats)
         return mel_tensor, mfcc_tensor, torch.tensor(label, dtype=torch.long)

@@ -1,7 +1,7 @@
 """VoiceGuard - Eğitim betiği.
 
 Kullanım:
-    python train.py --data-dir data --epochs 20 --batch-size 16
+    python train.py --data-dir data --epochs 20 --batch-size 16 [--augment]
 """
 import argparse
 import os
@@ -10,7 +10,7 @@ import random
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader, Subset, random_split
 
 from dataset import VoiceDataset
 from model import VoiceGuardNet
@@ -44,6 +44,8 @@ def train():
     parser.add_argument("--output", type=str, default="checkpoints/voiceguard.pt")
     parser.add_argument("--val-ratio", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--augment", action="store_true",
+                        help="apply noise/gain/time-shift augmentation to the training split only")
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -55,6 +57,10 @@ def train():
     if len(dataset) == 0:
         raise SystemExit(f"No .wav files found under {args.data_dir}/real or {args.data_dir}/fake")
     train_set, val_set = split_dataset(dataset, args.val_ratio, args.seed)
+    if args.augment:
+        # Same indices, but read through an augmenting dataset; val stays clean.
+        train_set = Subset(VoiceDataset(args.data_dir, augment=True), train_set.indices)
+        print("Veri artırma açık (sadece eğitim kümesi)")
 
     train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True)
     val_loader = DataLoader(val_set, batch_size=args.batch_size)
