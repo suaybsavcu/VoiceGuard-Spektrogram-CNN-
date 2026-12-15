@@ -6,7 +6,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 1. **Ön işleme** (`preprocessing.py`): Ses 16 kHz'e çevrilir, 4 saniyeye kırpılır veya doldurulur. 128 bantlı mel-spektrogram (0–1 normalize) ve 20 MFCC'nin ortalama + varyansı (40 boyutlu vektör) çıkarılır.
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
 3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`). En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir. `--augment` ile sadece eğitim kümesine dalga formu seviyesinde veri artırma uygulanır (`augment.py`: 15–35 dB SNR beyaz gürültü, ±6 dB kazanç, %10'a kadar zaman kaydırma); doğrulama kümesi temiz kalır.
-4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1 ve ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden). İstenirse JSON olarak kaydeder.
+4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1 ve ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden). İstenirse metrikleri JSON (`--output-json`), ROC eğrisini görsel (`--roc-plot roc.png`) olarak kaydeder.
 5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` seçenekleri.
 6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
 
@@ -40,7 +40,7 @@ python train.py --data-dir data --epochs 20 --batch-size 16 --val-ratio 0.15 --s
 python train.py --data-dir data --epochs 20 --augment   # veri artırma ile
 
 # Test setinde değerlendirme (data_test/real, data_test/fake)
-python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt --output-json metrics.json
+python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt --output-json metrics.json --roc-plot roc.png
 
 # Tahmin (bir veya birden fazla dosya; --json ile makine okunur çıktı)
 python infer.py ornek.wav
@@ -57,6 +57,6 @@ pytest -q
 - [ ] Açık bir veri setinde (ör. ASVspoof) eğitip sonuçları paylaşmak
 - [x] Confusion matrix ve sınıf bazlı metrikler (`evaluate.py`)
 - [x] ROC-AUC (`evaluate.py`)
-- [ ] ROC eğrisini grafik olarak kaydetmek
+- [x] ROC eğrisini grafik olarak kaydetmek (`evaluate.py --roc-plot`)
 - [x] Veri artırma: gürültü, kazanç, zaman kaydırma (`augment.py`, `--augment`)
 - [ ] Hız / pitch değişimi ile artırma

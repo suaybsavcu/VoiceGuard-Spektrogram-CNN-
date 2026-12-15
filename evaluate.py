@@ -1,7 +1,7 @@
 """VoiceGuard - Değerlendirme betiği: confusion matrix, sınıf bazlı metrikler ve ROC-AUC.
 
 Kullanım:
-    python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt
+    python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt [--roc-plot roc.png]
 
 `--data-dir` eğitimde kullanılmamış, aynı yapıda (real/, fake/) bir klasör olmalı.
 """
@@ -94,6 +94,30 @@ def roc_auc(y_true: Sequence[int], y_score: Sequence[float]) -> float:
     return float(np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2.0))
 
 
+def save_roc_plot(fpr: np.ndarray, tpr: np.ndarray, auc: float, path: str) -> None:
+    """Save the ROC curve as an image (PNG/PDF/SVG, inferred from the file extension).
+
+    matplotlib is imported lazily with the non-interactive Agg backend, so this works on
+    headless servers and the rest of evaluate.py does not depend on it.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.plot(fpr, tpr, label=f"VoiceGuard (AUC = {auc:.3f})")
+    ax.plot([0, 1], [0, 1], linestyle="--", color="gray", label="random (AUC = 0.5)")
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    ax.set_xlabel("False positive rate (real flagged as fake)")
+    ax.set_ylabel("True positive rate (fake detected)")
+    ax.set_title("ROC curve - fake = positive class")
+    ax.legend(loc="lower right")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 @torch.no_grad()
 def collect_predictions(model: torch.nn.Module, loader: DataLoader, device: str = "cpu",
                         return_scores: bool = False):
@@ -121,6 +145,8 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=str, default="checkpoints/voiceguard.pt")
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--output-json", type=str, default=None, help="Optionally save metrics as JSON")
+    parser.add_argument("--roc-plot", type=str, default=None,
+                        help="Optionally save the ROC curve as an image, e.g. roc.png")
     args = parser.parse_args()
 
     from dataset import VoiceDataset  # imported here so the metric helpers stay lightweight
@@ -150,6 +176,14 @@ def main() -> None:
     for name, m in metrics["per_class"].items():
         print(f"{name:>5}  precision={m['precision']:.4f}  recall={m['recall']:.4f}  "
               f"f1={m['f1']:.4f}  support={m['support']}")
+
+    if args.roc_plot:
+        if metrics["roc_auc"] is None:
+            print("ROC grafiği atlandı: test setinde iki sınıf da olmalı")
+        else:
+            fpr, tpr, _ = roc_curve(y_true, y_score)
+            save_roc_plot(fpr, tpr, metrics["roc_auc"], args.roc_plot)
+            print(f"ROC grafiği kaydedildi: {args.roc_plot}")
 
     if args.output_json:
         with open(args.output_json, "w", encoding="utf-8") as f:

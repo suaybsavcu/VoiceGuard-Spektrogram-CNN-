@@ -1,6 +1,7 @@
 torch
 librosa
 numpy
+matplotlib
 fastapi
 uvicorn
 python-multipart

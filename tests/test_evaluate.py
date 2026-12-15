@@ -11,6 +11,7 @@ from evaluate import (
     format_confusion_matrix,
     roc_auc,
     roc_curve,
+    save_roc_plot,
 )
 from infer import LABELS
 from model import VoiceGuardNet
@@ -90,3 +91,12 @@ def test_collect_predictions_returns_fake_probabilities():
     assert y_score.shape == (4,)
     assert np.all((y_score >= 0) & (y_score <= 1))
     np.testing.assert_array_equal(y_pred, (y_score > 0.5).astype(int))
+
+
+def test_save_roc_plot_writes_png(tmp_path):
+    y, scores = [0, 0, 1, 1], [0.1, 0.4, 0.35, 0.8]
+    fpr, tpr, _ = roc_curve(y, scores)
+    out = tmp_path / "roc.png"
+    save_roc_plot(fpr, tpr, roc_auc(y, scores), str(out))
+    assert out.exists()
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
