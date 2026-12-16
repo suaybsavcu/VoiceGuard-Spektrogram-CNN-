@@ -2,8 +2,10 @@
 
 Kullanım:
     python train.py --data-dir data --epochs 20 --batch-size 16 [--augment]
+                    [--patience 5] [--history-json history.json]
 """
 import argparse
+import json
 import os
 import random
 
@@ -35,6 +37,40 @@ def split_dataset(dataset, val_ratio: float = 0.15, seed: int = 42):
     return random_split(dataset, [train_size, val_size], generator=generator)
 
 
+class EarlyStopping:
+    """Stop training when the monitored score has not improved for ``patience`` epochs.
+
+    ``patience=0`` disables early stopping. Higher scores are better
+    (we monitor validation accuracy).
+    """
+
+    def __init__(self, patience: int = 0, min_delta: float = 0.0):
+        if patience < 0:
+            raise ValueError(f"patience must be >= 0, got {patience}")
+        self.patience = patience
+        self.min_delta = min_delta
+        self.best = None
+        self.bad_epochs = 0
+
+    def step(self, score: float) -> bool:
+        """Record ``score`` for one epoch and return True if training should stop."""
+        if self.best is None or score > self.best + self.min_delta:
+            self.best = score
+            self.bad_epochs = 0
+            return False
+        self.bad_epochs += 1
+        return self.patience > 0 and self.bad_epochs >= self.patience
+
+
+def save_history(history: list, path: str) -> None:
+    """Write per-epoch metrics (list of dicts) to ``path`` as JSON."""
+    out_dir = os.path.dirname(path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(history, f, indent=2)
+
+
 def train():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=str, default="data")
@@ -46,6 +82,10 @@ def train():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--augment", action="store_true",
                         help="apply noise/gain/time-shift augmentation to the training split only")
+    parser.add_argument("--patience", type=int, default=0,
+                        help="stop after N epochs without val_acc improvement (0 = disabled)")
+    parser.add_argument("--history-json", type=str, default=None,
+                        help="save per-epoch train_loss / val_acc to this JSON file")
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -70,6 +110,8 @@ def train():
     criterion = nn.CrossEntropyLoss()
 
     best_val_acc = -1.0  # first epoch always saves a checkpoint
+    stopper = EarlyStopping(patience=args.patience)
+    history = []
 
     for epoch in range(args.epochs):
         model.train()
@@ -95,7 +137,9 @@ def train():
                 total += label.size(0)
 
         val_acc = correct / total if total > 0 else 0.0
-        print(f"Epoch {epoch+1}/{args.epochs} - loss: {total_loss/len(train_loader):.4f} - val_acc: {val_acc:.4f}")
+        train_loss = total_loss / len(train_loader)
+        print(f"Epoch {epoch+1}/{args.epochs} - loss: {train_loss:.4f} - val_acc: {val_acc:.4f}")
+        history.append({"epoch": epoch + 1, "train_loss": train_loss, "val_acc": val_acc})
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
@@ -105,6 +149,13 @@ def train():
             torch.save(model.state_dict(), args.output)
             print(f"  -> Yeni en iyi model kaydedildi (val_acc={val_acc:.4f})")
 
+        if stopper.step(val_acc):
+            print(f"Erken durdurma: {args.patience} epoch boyunca val_acc iyileşmedi")
+            break
+
+    if args.history_json:
+        save_history(history, args.history_json)
+        print(f"Eğitim geçmişi kaydedildi: {args.history_json}")
     print(f"Eğitim tamamlandı. En iyi val_acc: {best_val_acc:.4f}")
 
 

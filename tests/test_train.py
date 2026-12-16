@@ -3,7 +3,9 @@ import pytest
 import torch
 from torch.utils.data import TensorDataset
 
-from train import split_dataset
+import json
+
+from train import EarlyStopping, save_history, split_dataset
 
 
 def _toy_dataset(n: int = 20) -> TensorDataset:
@@ -31,3 +33,28 @@ def test_different_seed_changes_split():
 def test_invalid_val_ratio_raises():
     with pytest.raises(ValueError):
         split_dataset(_toy_dataset(), val_ratio=1.0)
+
+
+def test_early_stopping_triggers_after_patience():
+    stopper = EarlyStopping(patience=2)
+    assert stopper.step(0.5) is False
+    assert stopper.step(0.6) is False  # improvement resets the counter
+    assert stopper.step(0.6) is False  # 1 bad epoch
+    assert stopper.step(0.55) is True  # 2 bad epochs -> stop
+
+
+def test_early_stopping_disabled_with_zero_patience():
+    stopper = EarlyStopping(patience=0)
+    assert not any(stopper.step(0.1) for _ in range(10))
+
+
+def test_early_stopping_rejects_negative_patience():
+    with pytest.raises(ValueError):
+        EarlyStopping(patience=-1)
+
+
+def test_save_history_writes_json(tmp_path):
+    path = tmp_path / "runs" / "history.json"
+    history = [{"epoch": 1, "train_loss": 0.7, "val_acc": 0.5}]
+    save_history(history, str(path))
+    assert json.loads(path.read_text()) == history
