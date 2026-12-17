@@ -8,6 +8,7 @@ from evaluate import (
     classification_metrics,
     collect_predictions,
     confusion_matrix,
+    equal_error_rate,
     format_confusion_matrix,
     roc_auc,
     roc_curve,
@@ -100,3 +101,39 @@ def test_save_roc_plot_writes_png(tmp_path):
     save_roc_plot(fpr, tpr, roc_auc(y, scores), str(out))
     assert out.exists()
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_eer_perfect_separation_is_zero():
+    eer, thr = equal_error_rate([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9])
+    assert eer == pytest.approx(0.0)
+    assert 0.2 < thr <= 0.8
+
+
+def test_eer_inverted_scores_is_one():
+    eer, _ = equal_error_rate([0, 0, 1, 1], [0.9, 0.8, 0.2, 0.1])
+    assert eer == pytest.approx(1.0)
+
+
+def test_eer_hand_computed_crossing():
+    # At threshold 0.6: fake missed = 1/2 (FNR 0.5), real flagged = 1/2 (FPR 0.5).
+    eer, thr = equal_error_rate([0, 0, 1, 1], [0.2, 0.6, 0.4, 0.9])
+    assert eer == pytest.approx(0.5)
+    assert thr in (0.4, 0.6, 0.9)
+
+
+def test_eer_matches_fpr_fnr_on_random_scores():
+    rng = np.random.default_rng(0)
+    y = np.r_[np.zeros(200, dtype=int), np.ones(200, dtype=int)]
+    s = np.r_[rng.normal(0.4, 0.15, 200), rng.normal(0.6, 0.15, 200)]
+    eer, _ = equal_error_rate(y, s)
+    fpr, tpr, _ = roc_curve(y, s)
+    fnr = 1 - tpr
+    # EER lies between the closest FPR/FNR pair on the curve.
+    i = int(np.argmin(np.abs(fnr - fpr)))
+    assert min(fpr[i], fnr[i]) - 0.01 <= eer <= max(fpr[i], fnr[i]) + 0.01
+    assert 0.0 < eer < 0.5
+
+
+def test_eer_requires_both_classes():
+    with pytest.raises(ValueError):
+        equal_error_rate([1, 1], [0.3, 0.7])

@@ -1,4 +1,4 @@
-"""VoiceGuard - Değerlendirme betiği: confusion matrix, sınıf bazlı metrikler ve ROC-AUC.
+"""VoiceGuard - Değerlendirme betiği: confusion matrix, sınıf bazlı metrikler, ROC-AUC ve EER.
 
 Kullanım:
     python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt [--roc-plot roc.png]
@@ -94,6 +94,31 @@ def roc_auc(y_true: Sequence[int], y_score: Sequence[float]) -> float:
     return float(np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2.0))
 
 
+def equal_error_rate(y_true: Sequence[int], y_score: Sequence[float]) -> Tuple[float, float]:
+    """Equal Error Rate (EER), the standard anti-spoofing metric used by ASVspoof.
+
+    EER is the operating point where the false positive rate (real flagged as fake) equals
+    the false negative rate (fake missed). Lower is better: 0.0 = perfect, 0.5 = random.
+    The crossing is linearly interpolated between the two neighbouring ROC points.
+
+    Returns (eer, threshold), where threshold is the fake-probability closest to the
+    crossing (``score >= threshold`` -> fake).
+    """
+    fpr, tpr, thresholds = roc_curve(y_true, y_score)
+    fnr = 1.0 - tpr
+    diff = fnr - fpr  # starts at +1 (threshold = +inf) and decreases to <= 0
+    idx = int(np.argmax(diff <= 0))  # first ROC point where fpr >= fnr
+    if idx == 0 or diff[idx] == 0:
+        return float(fpr[idx]), float(thresholds[idx])
+    # Interpolate between point idx-1 (fnr > fpr) and idx (fnr <= fpr).
+    w = diff[idx - 1] / (diff[idx - 1] - diff[idx])
+    eer = fpr[idx - 1] + w * (fpr[idx] - fpr[idx - 1])
+    threshold = thresholds[idx] if w >= 0.5 else thresholds[idx - 1]
+    if not np.isfinite(threshold):
+        threshold = thresholds[idx]
+    return float(eer), float(threshold)
+
+
 def save_roc_plot(fpr: np.ndarray, tpr: np.ndarray, auc: float, path: str) -> None:
     """Save the ROC curve as an image (PNG/PDF/SVG, inferred from the file extension).
 
@@ -164,7 +189,9 @@ def main() -> None:
     metrics = classification_metrics(cm, LABELS)
     metrics["confusion_matrix"] = cm.tolist()
     # ROC-AUC needs both classes in the test set; otherwise it is undefined.
-    metrics["roc_auc"] = roc_auc(y_true, y_score) if len(set(y_true.tolist())) == 2 else None
+    both_classes = len(set(y_true.tolist())) == 2
+    metrics["roc_auc"] = roc_auc(y_true, y_score) if both_classes else None
+    metrics["eer"], metrics["eer_threshold"] = equal_error_rate(y_true, y_score) if both_classes else (None, None)
 
     print(f"Örnek sayısı: {len(y_true)}")
     print(format_confusion_matrix(cm, LABELS))
@@ -173,6 +200,7 @@ def main() -> None:
         print("roc_auc: tanımsız (test setinde iki sınıf da olmalı)")
     else:
         print(f"roc_auc (fake = pozitif): {metrics['roc_auc']:.4f}")
+        print(f"eer: {metrics['eer']:.4f}  (eşik: fake olasılığı >= {metrics['eer_threshold']:.4f})")
     for name, m in metrics["per_class"].items():
         print(f"{name:>5}  precision={m['precision']:.4f}  recall={m['recall']:.4f}  "
               f"f1={m['f1']:.4f}  support={m['support']}")
