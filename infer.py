@@ -3,6 +3,7 @@
 Kullanım:
     python infer.py ornek.wav
     python infer.py a.wav b.flac --checkpoint checkpoints/voiceguard.pt --json
+    python infer.py ornek.wav --threshold 0.42   # evaluate.py'nin raporladığı EER eşiği
 """
 import argparse
 import json
@@ -32,8 +33,31 @@ def load_model(checkpoint_path: str, device: str = "cpu") -> VoiceGuardNet:
     return model
 
 
-def predict(file_path: str, model: VoiceGuardNet, device: str = "cpu") -> dict:
-    """Return the predicted label, its confidence and both class probabilities."""
+def decide_label(fake_prob: float, threshold: Optional[float] = None) -> int:
+    """Return the class index for a given fake-class probability.
+
+    With ``threshold=None`` this is the argmax decision (fake if ``fake_prob > 0.5``).
+    Otherwise the sample is labelled fake when ``fake_prob >= threshold``, matching the
+    ``score >= threshold`` convention used by ``evaluate.py`` for ROC and EER.
+    """
+    if threshold is None:
+        return 1 if fake_prob > 0.5 else 0
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold must be in [0, 1], got {threshold}")
+    return 1 if fake_prob >= threshold else 0
+
+
+def predict(
+    file_path: str,
+    model: VoiceGuardNet,
+    device: str = "cpu",
+    threshold: Optional[float] = None,
+) -> dict:
+    """Return the predicted label, its confidence and both class probabilities.
+
+    ``threshold`` is an optional decision threshold on the fake probability
+    (for example the EER threshold printed by ``evaluate.py``).
+    """
     mel, mfcc_stats = process_file(file_path)
     mel_tensor = torch.tensor(mel).unsqueeze(0).unsqueeze(0).to(device)  # (1,1,H,W)
     mfcc_tensor = torch.tensor(mfcc_stats).unsqueeze(0).to(device)       # (1, 40)
@@ -42,7 +66,7 @@ def predict(file_path: str, model: VoiceGuardNet, device: str = "cpu") -> dict:
         logits = model(mel_tensor, mfcc_tensor)
         probs = F.softmax(logits, dim=1)[0]
 
-    pred_idx = int(torch.argmax(probs))
+    pred_idx = decide_label(float(probs[1]), threshold)
     return {
         "label": LABELS[pred_idx],
         "confidence": float(probs[pred_idx]),
@@ -56,7 +80,17 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--checkpoint", default="checkpoints/voiceguard.pt", help="Model ağırlık dosyası")
     parser.add_argument("--device", default="cpu", help="cpu veya cuda")
     parser.add_argument("--json", action="store_true", help="Sonuçları JSON olarak yazdır")
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=None,
+        help="Fake olasılığı için karar eşiği (0-1). Verilmezse argmax kullanılır; "
+        "evaluate.py'nin raporladığı EER eşiği burada kullanılabilir.",
+    )
+    args = parser.parse_args(argv)
+    if args.threshold is not None and not 0.0 <= args.threshold <= 1.0:
+        parser.error("--threshold 0 ile 1 arasında olmalı")
+    return args
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -74,7 +108,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Hata: dosya bulunamadı: {path}", file=sys.stderr)
             failed = True
             continue
-        result = predict(path, model, device=args.device)
+        result = predict(path, model, device=args.device, threshold=args.threshold)
         results.append({"file": path, **result})
         if not args.json:
             print(f"{path}: {result['label']} (güven: {result['confidence']:.2%})")

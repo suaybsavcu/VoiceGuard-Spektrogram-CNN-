@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from infer import LABELS, load_model, main, predict
+from infer import LABELS, decide_label, load_model, main, predict
 from model import VoiceGuardNet
 from preprocessing import SAMPLE_RATE
 
@@ -86,3 +86,32 @@ def test_cli_returns_error_code_for_missing_inputs(tmp_path, capsys):
     torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
     assert main([str(tmp_path / "x.wav"), "--checkpoint", str(ckpt)]) == 1
     assert "dosya bulunamadı" in capsys.readouterr().err
+
+
+def test_decide_label_default_is_argmax():
+    assert decide_label(0.7) == 1
+    assert decide_label(0.3) == 0
+
+
+def test_decide_label_uses_threshold_inclusively():
+    assert decide_label(0.42, threshold=0.42) == 1
+    assert decide_label(0.41, threshold=0.42) == 0
+    with pytest.raises(ValueError):
+        decide_label(0.5, threshold=1.5)
+
+
+def test_predict_threshold_overrides_argmax(tmp_path):
+    ckpt = tmp_path / "voiceguard.pt"
+    torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
+    model = load_model(str(ckpt))
+    wav = tmp_path / "tone.wav"
+    _write_tone(wav)
+
+    always_fake = predict(str(wav), model, threshold=0.0)
+    assert always_fake["label"] == "fake"
+    assert always_fake["confidence"] == always_fake["probabilities"]["fake"]
+
+
+def test_cli_rejects_out_of_range_threshold(tmp_path):
+    with pytest.raises(SystemExit):
+        main([str(tmp_path / "a.wav"), "--threshold", "2"])
