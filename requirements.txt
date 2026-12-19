@@ -7,3 +7,4 @@ uvicorn
 python-multipart
 soundfile
 pytest
+httpx

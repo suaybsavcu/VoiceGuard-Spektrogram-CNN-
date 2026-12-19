@@ -8,7 +8,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`). En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir. `--augment` ile sadece eğitim kümesine dalga formu seviyesinde veri artırma uygulanır (`augment.py`: 15–35 dB SNR beyaz gürültü, ±6 dB kazanç, %10'a kadar zaman kaydırma); doğrulama kümesi temiz kalır. `--patience N` ile N epoch boyunca val_acc iyileşmezse eğitim erken durur; `--history-json` ile epoch bazlı train_loss / val_acc JSON olarak kaydedilir.
 4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1, ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden) ve ASVspoof'ta standart olan EER (Equal Error Rate; FPR = FNR noktası ve o noktadaki eşik). İstenirse metrikleri JSON (`--output-json`), ROC eğrisini görsel (`--roc-plot roc.png`) olarak kaydeder.
 5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` ve fake olasılığı için karar eşiği `--threshold` (ör. EER eşiği) seçenekleri.
-6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac).
+6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac). Karar eşiği istek bazında `?threshold=0.42` ile ya da varsayılan olarak `VOICEGUARD_THRESHOLD` ortam değişkeniyle verilir (ikisi de yoksa argmax). Okunamayan ses dosyaları 422 döner.
 
 ## 📁 Proje Yapısı
 ```
@@ -50,6 +50,8 @@ python infer.py ornek.wav --threshold 0.42   # evaluate.py'nin yazdığı EER e�
 
 # API
 uvicorn main:app --reload
+VOICEGUARD_THRESHOLD=0.42 uvicorn main:app   # varsayılan EER eşiği
+curl -F file=@ornek.wav "http://127.0.0.1:8000/predict?threshold=0.42"
 
 # Testler (veri seti gerekmez, sentetik ses kullanır)
 pytest -q
