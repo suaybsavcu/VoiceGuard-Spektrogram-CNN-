@@ -5,7 +5,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ## 🧠 Yaklaşım
 1. **Ön işleme** (`preprocessing.py`): Ses 16 kHz'e çevrilir, 4 saniyeye kırpılır veya doldurulur. 128 bantlı mel-spektrogram (0–1 normalize) ve 20 MFCC'nin ortalama + varyansı (40 boyutlu vektör) çıkarılır.
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
-3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`). En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir. `--augment` ile sadece eğitim kümesine dalga formu seviyesinde veri artırma uygulanır (`augment.py`: 15–35 dB SNR beyaz gürültü, ±6 dB kazanç, %10'a kadar zaman kaydırma); doğrulama kümesi temiz kalır. `--patience N` ile N epoch boyunca val_acc iyileşmezse eğitim erken durur; `--history-json` ile epoch bazlı train_loss / val_acc JSON olarak kaydedilir.
+3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`). En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir. `--augment` ile sadece eğitim kümesine dalga formu seviyesinde veri artırma uygulanır (`augment.py`: 0.9–1.1x hız değişimi (hız ve pitch birlikte değişir, uzunluk korunur), 15–35 dB SNR beyaz gürültü, ±6 dB kazanç, %10'a kadar zaman kaydırma); doğrulama kümesi temiz kalır. `--patience N` ile N epoch boyunca val_acc iyileşmezse eğitim erken durur; `--history-json` ile epoch bazlı train_loss / val_acc JSON olarak kaydedilir.
 4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1, ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden) ve ASVspoof'ta standart olan EER (Equal Error Rate; FPR = FNR noktası ve o noktadaki eşik). İstenirse metrikleri JSON (`--output-json`), ROC eğrisini görsel (`--roc-plot roc.png`) olarak kaydeder.
 5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` ve fake olasılığı için karar eşiği `--threshold` (ör. EER eşiği) seçenekleri.
 6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac). Karar eşiği istek bazında `?threshold=0.42` ile ya da varsayılan olarak `VOICEGUARD_THRESHOLD` ortam değişkeniyle verilir (ikisi de yoksa argmax). Okunamayan ses dosyaları 422 döner.
@@ -13,7 +13,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ## 📁 Proje Yapısı
 ```
 ├── preprocessing.py   # ses -> mel-spektrogram + MFCC
-├── augment.py         # veri artırma: gürültü, kazanç, zaman kaydırma
+├── augment.py         # veri artırma: hız, gürültü, kazanç, zaman kaydırma
 ├── dataset.py         # PyTorch Dataset (data/real, data/fake)
 ├── model.py           # VoiceGuardNet: CNN + MFCC füzyonu
 ├── train.py           # eğitim döngüsü
@@ -64,5 +64,6 @@ pytest -q
 - [x] EER (Equal Error Rate) metriği (`evaluate.py`)
 - [x] ROC eğrisini grafik olarak kaydetmek (`evaluate.py --roc-plot`)
 - [x] Veri artırma: gürültü, kazanç, zaman kaydırma (`augment.py`, `--augment`)
-- [ ] Hız / pitch değişimi ile artırma
+- [x] Hız değişimi ile artırma (`speed_perturb`, hız ve pitch birlikte)
+- [ ] Hızdan bağımsız pitch kaydırma ile artırma
 - [x] Erken durdurma ve eğitim geçmişi kaydı (`--patience`, `--history-json`)

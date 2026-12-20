@@ -16,8 +16,8 @@ class VoiceDataset(Dataset):
 
     Args:
         data_dir: root folder containing ``real/`` and ``fake/``.
-        augment: if True, apply random waveform augmentation (noise, gain,
-            time shift) before feature extraction. Use only for training.
+        augment: if True, apply random waveform augmentation (speed, noise,
+            gain, time shift) before feature extraction. Use only for training.
     """
 
     def __init__(self, data_dir: str, augment: bool = False):

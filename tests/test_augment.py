@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from augment import add_noise, augment_waveform, random_gain, time_shift
+from augment import add_noise, augment_waveform, random_gain, speed_perturb, time_shift
 
 
 def _tone(n: int = 16000) -> np.ndarray:
@@ -54,3 +54,41 @@ def test_gain_and_shift_preserve_length():
 def test_invalid_probability_raises():
     with pytest.raises(ValueError):
         augment_waveform(_tone(), p=1.5)
+
+
+def _dominant_freq(y: np.ndarray, sr: int = 16000) -> float:
+    spectrum = np.abs(np.fft.rfft(y))
+    return float(np.fft.rfftfreq(len(y), 1 / sr)[np.argmax(spectrum)])
+
+
+def test_speed_perturb_preserves_length_and_dtype():
+    y = _tone()
+    for seed in range(5):
+        out = speed_perturb(y, np.random.default_rng(seed))
+        assert out.shape == y.shape
+        assert out.dtype == np.float32
+
+
+def test_speed_up_raises_pitch():
+    y = _tone()
+    out = speed_perturb(y, np.random.default_rng(0), min_rate=1.1, max_rate=1.1)
+    # Faster playback: 440 Hz tone moves to ~484 Hz, tail is zero-padded.
+    assert _dominant_freq(out[:14000]) == pytest.approx(484, abs=5)
+    assert np.all(out[-1000:] == 0)
+
+
+def test_slow_down_lowers_pitch():
+    y = _tone()
+    out = speed_perturb(y, np.random.default_rng(0), min_rate=0.9, max_rate=0.9)
+    assert _dominant_freq(out) == pytest.approx(396, abs=5)
+
+
+def test_speed_rate_one_is_identity():
+    y = _tone()
+    out = speed_perturb(y, np.random.default_rng(0), min_rate=1.0, max_rate=1.0)
+    np.testing.assert_allclose(out, y, atol=1e-6)
+
+
+def test_speed_perturb_invalid_range_raises():
+    with pytest.raises(ValueError):
+        speed_perturb(_tone(), np.random.default_rng(0), min_rate=1.2, max_rate=1.0)

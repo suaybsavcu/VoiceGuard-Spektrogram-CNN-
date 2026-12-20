@@ -35,13 +35,43 @@ def time_shift(y: np.ndarray, rng: np.random.Generator, max_fraction: float = 0.
     return np.roll(y, shift)
 
 
+def speed_perturb(
+    y: np.ndarray,
+    rng: np.random.Generator,
+    min_rate: float = 0.9,
+    max_rate: float = 1.1,
+) -> np.ndarray:
+    """Change playback speed by a random factor in [min_rate, max_rate].
+
+    The waveform is resampled with linear interpolation, so speed and pitch
+    change together (like playing a tape faster or slower). The result is
+    cropped or zero-padded back to the input length so clip duration stays
+    fixed for feature extraction.
+    """
+    if not 0.0 < min_rate <= max_rate:
+        raise ValueError(f"need 0 < min_rate <= max_rate, got {min_rate}, {max_rate}")
+    n = len(y)
+    if n < 2:
+        return y.copy()
+    rate = float(rng.uniform(min_rate, max_rate))
+    new_len = max(2, int(round(n / rate)))
+    # Sample the original signal at new_len evenly spaced positions.
+    positions = np.linspace(0, n - 1, new_len)
+    out = np.interp(positions, np.arange(n), y)
+    if new_len >= n:
+        out = out[:n]
+    else:
+        out = np.pad(out, (0, n - new_len))
+    return out.astype(y.dtype)
+
+
 def augment_waveform(
     y: np.ndarray,
     rng: Optional[np.random.Generator] = None,
     p: float = 0.5,
     snr_range: tuple = (15.0, 35.0),
 ) -> np.ndarray:
-    """Randomly apply noise, gain and time shift, each with probability ``p``.
+    """Randomly apply speed, noise, gain and time shift, each with probability ``p``.
 
     The output always has the same length and dtype as the input, so it can be
     fed straight into ``audio_to_melspectrogram`` / ``extract_mfcc_stats``.
@@ -50,6 +80,8 @@ def augment_waveform(
         raise ValueError(f"p must be in [0, 1], got {p}")
     rng = rng if rng is not None else np.random.default_rng()
     out = y.astype("float32", copy=True)
+    if rng.random() < p:
+        out = speed_perturb(out, rng)
     if rng.random() < p:
         out = add_noise(out, rng, snr_db=float(rng.uniform(*snr_range)))
     if rng.random() < p:
