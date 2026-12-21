@@ -12,6 +12,9 @@ import random
 import numpy as np
 import torch
 import torch.nn as nn
+from collections import Counter
+from typing import Optional, Sequence
+
 from torch.utils.data import DataLoader, Subset, random_split
 
 from dataset import VoiceDataset
@@ -27,14 +30,48 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def split_dataset(dataset, val_ratio: float = 0.15, seed: int = 42):
-    """Split a dataset into (train, val) with a fixed generator so the split is repeatable."""
+def split_dataset(dataset, val_ratio: float = 0.15, seed: int = 42,
+                  labels: Optional[Sequence[int]] = None):
+    """Split a dataset into (train, val) with a fixed generator so the split is repeatable.
+
+    If ``labels`` is given (or the dataset exposes a ``labels`` attribute, like
+    ``VoiceDataset``), the split is stratified: each class contributes
+    ``round(val_ratio * class_size)`` samples to validation, so the real/fake
+    ratio is the same in both splits. Deepfake datasets are often imbalanced and
+    a plain random split can leave the minority class almost absent from
+    validation, which makes val_acc (used for checkpoint selection) misleading.
+    Without labels a plain random split is used.
+    """
     if not 0.0 <= val_ratio < 1.0:
         raise ValueError(f"val_ratio must be in [0, 1), got {val_ratio}")
+    if labels is None:
+        labels = getattr(dataset, "labels", None)
+    if labels is not None:
+        return _stratified_split(dataset, list(labels), val_ratio, seed)
     val_size = int(val_ratio * len(dataset))
     train_size = len(dataset) - val_size
     generator = torch.Generator().manual_seed(seed)
     return random_split(dataset, [train_size, val_size], generator=generator)
+
+
+def _stratified_split(dataset, labels: list, val_ratio: float, seed: int):
+    if len(labels) != len(dataset):
+        raise ValueError(f"got {len(labels)} labels for {len(dataset)} samples")
+    generator = torch.Generator().manual_seed(seed)
+    train_idx, val_idx = [], []
+    for cls in sorted(set(labels)):
+        idx = [i for i, lab in enumerate(labels) if lab == cls]
+        perm = torch.randperm(len(idx), generator=generator).tolist()
+        n_val = int(round(val_ratio * len(idx)))
+        val_idx.extend(idx[p] for p in perm[:n_val])
+        train_idx.extend(idx[p] for p in perm[n_val:])
+    return Subset(dataset, sorted(train_idx)), Subset(dataset, sorted(val_idx))
+
+
+def class_counts(labels: Sequence[int], indices: Sequence[int]) -> dict:
+    """Number of real / fake samples among ``indices`` (for logging the split)."""
+    counts = Counter(labels[i] for i in indices)
+    return {"real": counts.get(0, 0), "fake": counts.get(1, 0)}
 
 
 class EarlyStopping:
@@ -97,6 +134,8 @@ def train():
     if len(dataset) == 0:
         raise SystemExit(f"No .wav files found under {args.data_dir}/real or {args.data_dir}/fake")
     train_set, val_set = split_dataset(dataset, args.val_ratio, args.seed)
+    print(f"Eğitim: {class_counts(dataset.labels, train_set.indices)}  "
+          f"Doğrulama: {class_counts(dataset.labels, val_set.indices)} (sınıf oranı korunur)")
     if args.augment:
         # Same indices, but read through an augmenting dataset; val stays clean.
         train_set = Subset(VoiceDataset(args.data_dir, augment=True), train_set.indices)

@@ -31,6 +31,11 @@ class VoiceDataset(Dataset):
     def __len__(self):
         return len(self.samples)
 
+    @property
+    def labels(self) -> list:
+        """Class label of every sample (0 = real, 1 = fake), without loading audio."""
+        return [label for _, label in self.samples]
+
     def __getitem__(self, idx):
         path, label = self.samples[idx]
         y = load_audio(str(path))

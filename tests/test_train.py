@@ -5,7 +5,7 @@ from torch.utils.data import TensorDataset
 
 import json
 
-from train import EarlyStopping, save_history, split_dataset
+from train import EarlyStopping, class_counts, save_history, split_dataset
 
 
 def _toy_dataset(n: int = 20) -> TensorDataset:
@@ -58,3 +58,48 @@ def test_save_history_writes_json(tmp_path):
     history = [{"epoch": 1, "train_loss": 0.7, "val_acc": 0.5}]
     save_history(history, str(path))
     assert json.loads(path.read_text()) == history
+
+
+class _LabeledDataset(TensorDataset):
+    def __init__(self, labels):
+        super().__init__(torch.arange(len(labels)))
+        self.labels = list(labels)
+
+
+def test_stratified_split_keeps_class_ratio_in_val():
+    labels = [0] * 90 + [1] * 10  # imbalanced: 10% fake
+    train_set, val_set = split_dataset(_LabeledDataset(labels), val_ratio=0.2, seed=0)
+    val_labels = [labels[i] for i in val_set.indices]
+    assert val_labels.count(0) == 18 and val_labels.count(1) == 2
+    assert sorted(list(train_set.indices) + list(val_set.indices)) == list(range(100))
+
+
+def test_stratified_split_is_reproducible_and_seed_dependent():
+    ds = _LabeledDataset([0] * 30 + [1] * 30)
+    a, _ = split_dataset(ds, seed=7)
+    b, _ = split_dataset(ds, seed=7)
+    c, _ = split_dataset(ds, seed=8)
+    assert list(a.indices) == list(b.indices)
+    assert list(a.indices) != list(c.indices)
+
+
+def test_explicit_labels_override_and_must_match_length():
+    ds = _toy_dataset(10)
+    _, val_set = split_dataset(ds, val_ratio=0.2, seed=0, labels=[0] * 5 + [1] * 5)
+    assert sorted(i // 5 for i in val_set.indices) == [0, 1]
+    with pytest.raises(ValueError):
+        split_dataset(ds, labels=[0, 1])
+
+
+def test_class_counts():
+    assert class_counts([0, 0, 1, 1, 1], [0, 2, 3]) == {"real": 1, "fake": 2}
+
+
+def test_voice_dataset_exposes_labels_without_loading_audio(tmp_path):
+    from dataset import VoiceDataset
+
+    for folder, n in (("real", 2), ("fake", 3)):
+        (tmp_path / folder).mkdir()
+        for i in range(n):
+            (tmp_path / folder / f"{i}.wav").write_bytes(b"")  # never decoded
+    assert VoiceDataset(str(tmp_path)).labels == [0, 0, 1, 1, 1]
