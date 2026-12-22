@@ -2,7 +2,14 @@
 import numpy as np
 import pytest
 
-from augment import add_noise, augment_waveform, random_gain, speed_perturb, time_shift
+from augment import (
+    add_noise,
+    augment_waveform,
+    pitch_shift,
+    random_gain,
+    speed_perturb,
+    time_shift,
+)
 
 
 def _tone(n: int = 16000) -> np.ndarray:
@@ -92,3 +99,28 @@ def test_speed_rate_one_is_identity():
 def test_speed_perturb_invalid_range_raises():
     with pytest.raises(ValueError):
         speed_perturb(_tone(), np.random.default_rng(0), min_rate=1.2, max_rate=1.0)
+
+
+class _MaxRng:
+    """Stand-in RNG whose uniform() always returns the upper bound."""
+
+    def uniform(self, low, high):
+        return high
+
+
+def test_pitch_shift_keeps_length_and_moves_pitch():
+    y = _tone()
+    out = pitch_shift(y, np.random.default_rng(0), max_semitones=2.0)
+    assert out.shape == y.shape
+    assert out.dtype == np.float32
+    # Force +2 semitones: 440 Hz -> ~494 Hz, and the tail is not zero-padded.
+    up = pitch_shift(y, _MaxRng(), max_semitones=2.0)
+    assert _dominant_freq(up[2000:14000]) == pytest.approx(493.9, abs=8)
+    assert np.abs(up[-1000:]).max() > 0.1
+
+
+def test_pitch_shift_zero_is_identity_and_negative_raises():
+    y = _tone()
+    np.testing.assert_array_equal(pitch_shift(y, np.random.default_rng(0), max_semitones=0.0), y)
+    with pytest.raises(ValueError):
+        pitch_shift(y, np.random.default_rng(0), max_semitones=-1.0)

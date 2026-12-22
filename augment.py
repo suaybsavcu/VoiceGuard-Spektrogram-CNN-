@@ -7,6 +7,7 @@ audio stay untouched.
 """
 from typing import Optional
 
+import librosa
 import numpy as np
 
 
@@ -65,13 +66,36 @@ def speed_perturb(
     return out.astype(y.dtype)
 
 
+def pitch_shift(
+    y: np.ndarray,
+    rng: np.random.Generator,
+    sr: int = 16000,
+    max_semitones: float = 2.0,
+) -> np.ndarray:
+    """Shift pitch by a random amount in [-max_semitones, +max_semitones].
+
+    Unlike ``speed_perturb``, duration and speaking rate stay the same: only
+    the pitch moves (librosa time-stretch + resample). Useful so the model
+    does not learn a speaker's pitch as a real/fake cue.
+    """
+    if max_semitones < 0:
+        raise ValueError(f"max_semitones must be >= 0, got {max_semitones}")
+    if len(y) < 2 or max_semitones == 0:
+        return y.copy()
+    steps = float(rng.uniform(-max_semitones, max_semitones))
+    out = librosa.effects.pitch_shift(y.astype("float32"), sr=sr, n_steps=steps)
+    # librosa keeps the length, but guard against off-by-one rounding.
+    out = librosa.util.fix_length(out, size=len(y))
+    return out.astype(y.dtype)
+
+
 def augment_waveform(
     y: np.ndarray,
     rng: Optional[np.random.Generator] = None,
     p: float = 0.5,
     snr_range: tuple = (15.0, 35.0),
 ) -> np.ndarray:
-    """Randomly apply speed, noise, gain and time shift, each with probability ``p``.
+    """Randomly apply speed, pitch, noise, gain and time shift, each with probability ``p``.
 
     The output always has the same length and dtype as the input, so it can be
     fed straight into ``audio_to_melspectrogram`` / ``extract_mfcc_stats``.
@@ -82,6 +106,8 @@ def augment_waveform(
     out = y.astype("float32", copy=True)
     if rng.random() < p:
         out = speed_perturb(out, rng)
+    if rng.random() < p:
+        out = pitch_shift(out, rng)
     if rng.random() < p:
         out = add_noise(out, rng, snr_db=float(rng.uniform(*snr_range)))
     if rng.random() < p:

@@ -118,7 +118,7 @@ def train():
     parser.add_argument("--val-ratio", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--augment", action="store_true",
-                        help="apply noise/gain/time-shift augmentation to the training split only")
+                        help="apply speed/pitch/noise/gain/time-shift augmentation to the training split only")
     parser.add_argument("--patience", type=int, default=0,
                         help="stop after N epochs without val_acc improvement (0 = disabled)")
     parser.add_argument("--history-json", type=str, default=None,
