@@ -5,6 +5,7 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from evaluate import (
+    apply_threshold,
     classification_metrics,
     collect_predictions,
     confusion_matrix,
@@ -137,3 +138,29 @@ def test_eer_matches_fpr_fnr_on_random_scores():
 def test_eer_requires_both_classes():
     with pytest.raises(ValueError):
         equal_error_rate([1, 1], [0.3, 0.7])
+
+
+def test_apply_threshold_default_matches_argmax():
+    torch.manual_seed(0)
+    logits = torch.randn(32, 2)
+    scores = torch.softmax(logits, dim=1)[:, 1].numpy()
+    np.testing.assert_array_equal(apply_threshold(scores), logits.argmax(dim=1).numpy())
+
+
+def test_apply_threshold_uses_greater_or_equal():
+    scores = [0.1, 0.42, 0.5, 0.9]
+    np.testing.assert_array_equal(apply_threshold(scores, 0.42), [0, 1, 1, 1])
+    np.testing.assert_array_equal(apply_threshold(scores), [0, 0, 0, 1])
+
+
+def test_apply_threshold_matches_infer_decide_label():
+    from infer import decide_label
+    scores = np.linspace(0, 1, 21)
+    for thr in (None, 0.0, 0.3, 0.5, 1.0):
+        expected = [decide_label(float(s), thr) for s in scores]
+        np.testing.assert_array_equal(apply_threshold(scores, thr), expected)
+
+
+def test_apply_threshold_rejects_out_of_range():
+    with pytest.raises(ValueError):
+        apply_threshold([0.5], 1.5)

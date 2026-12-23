@@ -2,6 +2,7 @@
 
 Kullanım:
     python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt [--roc-plot roc.png]
+    python evaluate.py --data-dir data_test --threshold 0.42   # metrikleri EER eşiğiyle hesapla
 
 `--data-dir` eğitimde kullanılmamış, aynı yapıda (real/, fake/) bir klasör olmalı.
 """
@@ -143,6 +144,22 @@ def save_roc_plot(fpr: np.ndarray, tpr: np.ndarray, auc: float, path: str) -> No
     plt.close(fig)
 
 
+def apply_threshold(y_score: Sequence[float], threshold: Optional[float] = None) -> np.ndarray:
+    """Turn fake-class probabilities into hard labels (0 = real, 1 = fake).
+
+    With ``threshold=None`` this reproduces the argmax decision of a 2-class softmax
+    (fake only if ``score > 0.5``). Otherwise ``score >= threshold`` -> fake, the same
+    convention as ``infer.decide_label`` and the ROC/EER helpers, so the confusion matrix
+    matches what ``infer.py --threshold`` and the API would predict.
+    """
+    scores = np.asarray(y_score, dtype=np.float64)
+    if threshold is None:
+        return (scores > 0.5).astype(np.int64)
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold must be in [0, 1], got {threshold}")
+    return (scores >= threshold).astype(np.int64)
+
+
 @torch.no_grad()
 def collect_predictions(model: torch.nn.Module, loader: DataLoader, device: str = "cpu",
                         return_scores: bool = False):
@@ -172,7 +189,12 @@ def main() -> None:
     parser.add_argument("--output-json", type=str, default=None, help="Optionally save metrics as JSON")
     parser.add_argument("--roc-plot", type=str, default=None,
                         help="Optionally save the ROC curve as an image, e.g. roc.png")
+    parser.add_argument("--threshold", type=float, default=None,
+                        help="Decision threshold on the fake probability for the confusion matrix and "
+                             "precision/recall/F1 (e.g. the EER threshold). Default: argmax")
     args = parser.parse_args()
+    if args.threshold is not None and not 0.0 <= args.threshold <= 1.0:
+        parser.error("--threshold 0 ile 1 arasında olmalı")
 
     from dataset import VoiceDataset  # imported here so the metric helpers stay lightweight
 
@@ -184,16 +206,20 @@ def main() -> None:
     model = load_model(args.checkpoint, device=device)
     loader = DataLoader(dataset, batch_size=args.batch_size)
     y_true, y_pred, y_score = collect_predictions(model, loader, device, return_scores=True)
+    if args.threshold is not None:
+        y_pred = apply_threshold(y_score, args.threshold)
 
     cm = confusion_matrix(y_true, y_pred, num_classes=len(LABELS))
     metrics = classification_metrics(cm, LABELS)
     metrics["confusion_matrix"] = cm.tolist()
+    metrics["decision_threshold"] = args.threshold  # None = argmax
     # ROC-AUC needs both classes in the test set; otherwise it is undefined.
     both_classes = len(set(y_true.tolist())) == 2
     metrics["roc_auc"] = roc_auc(y_true, y_score) if both_classes else None
     metrics["eer"], metrics["eer_threshold"] = equal_error_rate(y_true, y_score) if both_classes else (None, None)
 
     print(f"Örnek sayısı: {len(y_true)}")
+    print("Karar: " + ("argmax" if args.threshold is None else f"fake olasılığı >= {args.threshold:.4f}"))
     print(format_confusion_matrix(cm, LABELS))
     print(f"\naccuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}")
     if metrics["roc_auc"] is None:
