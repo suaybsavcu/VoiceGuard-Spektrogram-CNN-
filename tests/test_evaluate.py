@@ -6,6 +6,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from evaluate import (
     apply_threshold,
+    bootstrap_ci,
     classification_metrics,
     collect_predictions,
     confusion_matrix,
@@ -164,3 +165,32 @@ def test_apply_threshold_matches_infer_decide_label():
 def test_apply_threshold_rejects_out_of_range():
     with pytest.raises(ValueError):
         apply_threshold([0.5], 1.5)
+
+
+def test_bootstrap_ci_contains_point_estimate_and_is_ordered():
+    rng = np.random.default_rng(1)
+    y = np.r_[np.zeros(100, dtype=int), np.ones(100, dtype=int)]
+    s = np.r_[rng.normal(0.4, 0.15, 100), rng.normal(0.6, 0.15, 100)]
+    lo, hi = bootstrap_ci(y, s, roc_auc, n_resamples=200)
+    assert 0.0 <= lo < hi <= 1.0
+    assert lo <= roc_auc(y, s) <= hi
+
+
+def test_bootstrap_ci_is_reproducible_with_seed():
+    y, s = [0, 0, 0, 1, 1, 1], [0.1, 0.5, 0.3, 0.6, 0.4, 0.9]
+    eer = lambda t, sc: equal_error_rate(t, sc)[0]
+    assert bootstrap_ci(y, s, eer, n_resamples=50, seed=3) == bootstrap_ci(y, s, eer, n_resamples=50, seed=3)
+
+
+def test_bootstrap_ci_perfect_separation_is_degenerate():
+    lo, hi = bootstrap_ci([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9], roc_auc, n_resamples=100)
+    assert lo == pytest.approx(1.0) and hi == pytest.approx(1.0)
+
+
+def test_bootstrap_ci_rejects_bad_input():
+    with pytest.raises(ValueError):
+        bootstrap_ci([1, 1, 1], [0.2, 0.5, 0.9], roc_auc)
+    with pytest.raises(ValueError):
+        bootstrap_ci([0, 1], [0.2, 0.9], roc_auc, n_resamples=0)
+    with pytest.raises(ValueError):
+        bootstrap_ci([0, 1], [0.2, 0.9], roc_auc, confidence=1.0)

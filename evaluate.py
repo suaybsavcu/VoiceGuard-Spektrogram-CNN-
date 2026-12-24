@@ -3,12 +3,13 @@
 Kullanım:
     python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt [--roc-plot roc.png]
     python evaluate.py --data-dir data_test --threshold 0.42   # metrikleri EER eşiğiyle hesapla
+    python evaluate.py --data-dir data_test --bootstrap 1000   # ROC-AUC ve EER için %95 güven aralığı
 
 `--data-dir` eğitimde kullanılmamış, aynı yapıda (real/, fake/) bir klasör olmalı.
 """
 import argparse
 import json
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -120,6 +121,43 @@ def equal_error_rate(y_true: Sequence[int], y_score: Sequence[float]) -> Tuple[f
     return float(eer), float(threshold)
 
 
+def bootstrap_ci(y_true: Sequence[int], y_score: Sequence[float],
+                 metric: Callable[[np.ndarray, np.ndarray], float],
+                 n_resamples: int = 1000, confidence: float = 0.95,
+                 seed: Optional[int] = 0) -> Tuple[float, float]:
+    """Percentile bootstrap confidence interval for a score-based metric (e.g. ROC-AUC, EER).
+
+    Small test sets make a single AUC/EER number misleading, so this resamples the test
+    set with replacement ``n_resamples`` times and returns the (lower, upper) percentiles.
+    Resamples that contain only one class are skipped because ROC/EER are undefined there.
+    """
+    y_true = np.asarray(y_true, dtype=np.int64)
+    y_score = np.asarray(y_score, dtype=np.float64)
+    if y_true.shape != y_score.shape:
+        raise ValueError(f"y_true and y_score must have the same shape, got {y_true.shape} and {y_score.shape}")
+    if n_resamples < 1:
+        raise ValueError(f"n_resamples must be >= 1, got {n_resamples}")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
+    if len(set(y_true.tolist())) < 2:
+        raise ValueError("bootstrap CI needs at least one positive and one negative sample")
+
+    rng = np.random.default_rng(seed)
+    n = len(y_true)
+    values = []
+    for _ in range(n_resamples):
+        idx = rng.integers(0, n, size=n)
+        yt = y_true[idx]
+        if yt.min() == yt.max():
+            continue
+        values.append(metric(yt, y_score[idx]))
+    if not values:
+        raise ValueError("every bootstrap resample contained a single class")
+    alpha = (1.0 - confidence) / 2.0
+    lower, upper = np.quantile(values, [alpha, 1.0 - alpha])
+    return float(lower), float(upper)
+
+
 def save_roc_plot(fpr: np.ndarray, tpr: np.ndarray, auc: float, path: str) -> None:
     """Save the ROC curve as an image (PNG/PDF/SVG, inferred from the file extension).
 
@@ -192,7 +230,12 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, default=None,
                         help="Decision threshold on the fake probability for the confusion matrix and "
                              "precision/recall/F1 (e.g. the EER threshold). Default: argmax")
+    parser.add_argument("--bootstrap", type=int, default=0, metavar="N",
+                        help="Report 95%% bootstrap confidence intervals for ROC-AUC and EER "
+                             "using N resamples of the test set (e.g. 1000). Default: off")
     args = parser.parse_args()
+    if args.bootstrap < 0:
+        parser.error("--bootstrap 0 veya pozitif olmalı")
     if args.threshold is not None and not 0.0 <= args.threshold <= 1.0:
         parser.error("--threshold 0 ile 1 arasında olmalı")
 
@@ -217,6 +260,11 @@ def main() -> None:
     both_classes = len(set(y_true.tolist())) == 2
     metrics["roc_auc"] = roc_auc(y_true, y_score) if both_classes else None
     metrics["eer"], metrics["eer_threshold"] = equal_error_rate(y_true, y_score) if both_classes else (None, None)
+    metrics["roc_auc_ci95"] = metrics["eer_ci95"] = None
+    if args.bootstrap and both_classes:
+        metrics["roc_auc_ci95"] = list(bootstrap_ci(y_true, y_score, roc_auc, n_resamples=args.bootstrap))
+        metrics["eer_ci95"] = list(bootstrap_ci(y_true, y_score, lambda t, s: equal_error_rate(t, s)[0],
+                                                n_resamples=args.bootstrap))
 
     print(f"Örnek sayısı: {len(y_true)}")
     print("Karar: " + ("argmax" if args.threshold is None else f"fake olasılığı >= {args.threshold:.4f}"))
@@ -227,6 +275,11 @@ def main() -> None:
     else:
         print(f"roc_auc (fake = pozitif): {metrics['roc_auc']:.4f}")
         print(f"eer: {metrics['eer']:.4f}  (eşik: fake olasılığı >= {metrics['eer_threshold']:.4f})")
+        if metrics["roc_auc_ci95"] is not None:
+            lo, hi = metrics["roc_auc_ci95"]
+            elo, ehi = metrics["eer_ci95"]
+            print(f"%95 bootstrap GA ({args.bootstrap} örnekleme): roc_auc [{lo:.4f}, {hi:.4f}]  "
+                  f"eer [{elo:.4f}, {ehi:.4f}]")
     for name, m in metrics["per_class"].items():
         print(f"{name:>5}  precision={m['precision']:.4f}  recall={m['recall']:.4f}  "
               f"f1={m['f1']:.4f}  support={m['support']}")
