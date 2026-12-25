@@ -6,7 +6,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 1. **Ön işleme** (`preprocessing.py`): Ses 16 kHz'e çevrilir, 4 saniyeye kırpılır veya doldurulur. 128 bantlı mel-spektrogram (0–1 normalize) ve 20 MFCC'nin ortalama + varyansı (40 boyutlu vektör) çıkarılır.
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
 3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir ve sınıf bazında katmanlı (stratified) doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`): real/fake oranı eğitim ve doğrulamada aynı kalır, böylece dengesiz veri setlerinde azınlık sınıfı doğrulamadan düşmez; her kümedeki sınıf sayıları eğitim başında yazdırılır. En iyi doğrulama doğruluğundaki model `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir. `--augment` ile sadece eğitim kümesine dalga formu seviyesinde veri artırma uygulanır (`augment.py`: 0.9–1.1x hız değişimi (hız ve pitch birlikte değişir, uzunluk korunur), ±2 yarım ton pitch kaydırma (süre ve konuşma hızı değişmez), 15–35 dB SNR beyaz gürültü, ±6 dB kazanç, %10'a kadar zaman kaydırma); doğrulama kümesi temiz kalır. `--patience N` ile N epoch boyunca val_acc iyileşmezse eğitim erken durur; `--history-json` ile epoch bazlı train_loss / val_acc JSON olarak kaydedilir.
-4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1, ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden) ve ASVspoof'ta standart olan EER (Equal Error Rate; FPR = FNR noktası ve o noktadaki eşik). `--threshold` ile confusion matrix ve precision / recall / F1, argmax yerine verilen fake olasılığı eşiğine (ör. EER eşiği) göre hesaplanır; böylece `infer.py --threshold` ve API ile aynı karar kuralı ölçülür. `--bootstrap N` ile ROC-AUC ve EER için test setini N kez yeniden örnekleyerek %95 bootstrap güven aralığı raporlar (küçük test setlerinde tek bir sayının ne kadar oynak olduğunu gösterir). İstenirse metrikleri JSON (`--output-json`), ROC eğrisini görsel (`--roc-plot roc.png`) olarak kaydeder.
+4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1, ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden) ve ASVspoof'ta standart olan EER (Equal Error Rate; FPR = FNR noktası ve o noktadaki eşik). Olasılıkların kalibrasyonu için Brier skoru ve 10 eşit aralıklı kutuyla ECE (Expected Calibration Error) da raporlanır; `--threshold` ve API bu olasılıklar üzerinden karar verdiği için önemlidir. `--threshold` ile confusion matrix ve precision / recall / F1, argmax yerine verilen fake olasılığı eşiğine (ör. EER eşiği) göre hesaplanır; böylece `infer.py --threshold` ve API ile aynı karar kuralı ölçülür. `--bootstrap N` ile ROC-AUC ve EER için test setini N kez yeniden örnekleyerek %95 bootstrap güven aralığı raporlar (küçük test setlerinde tek bir sayının ne kadar oynak olduğunu gösterir). İstenirse metrikleri JSON (`--output-json`), ROC eğrisini görsel (`--roc-plot roc.png`) olarak kaydeder.
 5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` ve fake olasılığı için karar eşiği `--threshold` (ör. EER eşiği) seçenekleri.
 6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac). Karar eşiği istek bazında `?threshold=0.42` ile ya da varsayılan olarak `VOICEGUARD_THRESHOLD` ortam değişkeniyle verilir (ikisi de yoksa argmax). Okunamayan ses dosyaları 422 döner.
 
@@ -17,7 +17,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ├── dataset.py         # PyTorch Dataset (data/real, data/fake)
 ├── model.py           # VoiceGuardNet: CNN + MFCC füzyonu
 ├── train.py           # eğitim döngüsü
-├── evaluate.py        # confusion matrix + precision/recall/F1 + ROC-AUC + EER
+├── evaluate.py        # confusion matrix + precision/recall/F1 + ROC-AUC + EER + Brier/ECE
 ├── infer.py           # tahmin CLI'ı (çoklu dosya, JSON çıktı)
 ├── main.py            # FastAPI servisi
 ├── tests/             # pytest birim testleri
@@ -66,6 +66,7 @@ pytest -q
 - [x] EER (Equal Error Rate) metriği (`evaluate.py`)
 - [x] ROC eğrisini grafik olarak kaydetmek (`evaluate.py --roc-plot`)
 - [x] ROC-AUC ve EER için bootstrap güven aralığı (`evaluate.py --bootstrap`)
+- [x] Kalibrasyon metrikleri: Brier skoru ve ECE (`evaluate.py`)
 - [x] Veri artırma: gürültü, kazanç, zaman kaydırma (`augment.py`, `--augment`)
 - [x] Hız değişimi ile artırma (`speed_perturb`, hız ve pitch birlikte)
 - [x] Hızdan bağımsız pitch kaydırma ile artırma (`pitch_shift`, ±2 yarım ton)

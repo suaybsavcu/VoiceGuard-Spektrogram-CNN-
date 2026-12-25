@@ -1,4 +1,4 @@
-"""VoiceGuard - Değerlendirme betiği: confusion matrix, sınıf bazlı metrikler, ROC-AUC ve EER.
+"""VoiceGuard - Değerlendirme betiği: confusion matrix, sınıf bazlı metrikler, ROC-AUC, EER ve kalibrasyon.
 
 Kullanım:
     python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt [--roc-plot roc.png]
@@ -158,6 +158,46 @@ def bootstrap_ci(y_true: Sequence[int], y_score: Sequence[float],
     return float(lower), float(upper)
 
 
+def brier_score(y_true: Sequence[int], y_score: Sequence[float]) -> float:
+    """Mean squared error between the fake probability and the 0/1 label (lower is better).
+
+    0.0 = perfect and confident, 0.25 = always predicting 0.5. Unlike ROC-AUC/EER it also
+    penalises badly calibrated probabilities, which matters because the API and
+    ``infer.py --threshold`` act directly on these probabilities.
+    """
+    y_true = np.asarray(y_true, dtype=np.float64)
+    y_score = np.asarray(y_score, dtype=np.float64)
+    if y_true.shape != y_score.shape:
+        raise ValueError(f"y_true and y_score must have the same shape, got {y_true.shape} and {y_score.shape}")
+    if y_true.size == 0:
+        raise ValueError("Brier score needs at least one sample")
+    return float(np.mean((y_score - y_true) ** 2))
+
+
+def expected_calibration_error(y_true: Sequence[int], y_score: Sequence[float], n_bins: int = 10) -> float:
+    """Expected Calibration Error (ECE) of the fake probability with equal-width bins.
+
+    Scores are split into ``n_bins`` bins over [0, 1]; ECE is the sample-weighted mean of
+    ``|fraction of fakes in bin - mean predicted fake probability in bin|``.
+    0.0 = perfectly calibrated. A score of exactly 1.0 falls into the last bin.
+    """
+    y_true = np.asarray(y_true, dtype=np.float64)
+    y_score = np.asarray(y_score, dtype=np.float64)
+    if y_true.shape != y_score.shape:
+        raise ValueError(f"y_true and y_score must have the same shape, got {y_true.shape} and {y_score.shape}")
+    if y_true.size == 0:
+        raise ValueError("ECE needs at least one sample")
+    if n_bins < 1:
+        raise ValueError(f"n_bins must be >= 1, got {n_bins}")
+    bins = np.minimum((y_score * n_bins).astype(np.int64), n_bins - 1)
+    ece = 0.0
+    for b in range(n_bins):
+        mask = bins == b
+        if mask.any():
+            ece += mask.mean() * abs(y_true[mask].mean() - y_score[mask].mean())
+    return float(ece)
+
+
 def save_roc_plot(fpr: np.ndarray, tpr: np.ndarray, auc: float, path: str) -> None:
     """Save the ROC curve as an image (PNG/PDF/SVG, inferred from the file extension).
 
@@ -260,6 +300,8 @@ def main() -> None:
     both_classes = len(set(y_true.tolist())) == 2
     metrics["roc_auc"] = roc_auc(y_true, y_score) if both_classes else None
     metrics["eer"], metrics["eer_threshold"] = equal_error_rate(y_true, y_score) if both_classes else (None, None)
+    metrics["brier_score"] = brier_score(y_true, y_score)
+    metrics["ece"] = expected_calibration_error(y_true, y_score)
     metrics["roc_auc_ci95"] = metrics["eer_ci95"] = None
     if args.bootstrap and both_classes:
         metrics["roc_auc_ci95"] = list(bootstrap_ci(y_true, y_score, roc_auc, n_resamples=args.bootstrap))
@@ -270,6 +312,7 @@ def main() -> None:
     print("Karar: " + ("argmax" if args.threshold is None else f"fake olasılığı >= {args.threshold:.4f}"))
     print(format_confusion_matrix(cm, LABELS))
     print(f"\naccuracy: {metrics['accuracy']:.4f}  macro_f1: {metrics['macro_f1']:.4f}")
+    print(f"brier_score: {metrics['brier_score']:.4f}  ece (10 bin): {metrics['ece']:.4f}")
     if metrics["roc_auc"] is None:
         print("roc_auc: tanımsız (test setinde iki sınıf da olmalı)")
     else:

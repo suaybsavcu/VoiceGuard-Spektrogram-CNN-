@@ -7,10 +7,12 @@ from torch.utils.data import DataLoader, TensorDataset
 from evaluate import (
     apply_threshold,
     bootstrap_ci,
+    brier_score,
     classification_metrics,
     collect_predictions,
     confusion_matrix,
     equal_error_rate,
+    expected_calibration_error,
     format_confusion_matrix,
     roc_auc,
     roc_curve,
@@ -194,3 +196,34 @@ def test_bootstrap_ci_rejects_bad_input():
         bootstrap_ci([0, 1], [0.2, 0.9], roc_auc, n_resamples=0)
     with pytest.raises(ValueError):
         bootstrap_ci([0, 1], [0.2, 0.9], roc_auc, confidence=1.0)
+
+
+def test_brier_score_hand_computed():
+    assert brier_score([0, 1], [0.0, 1.0]) == pytest.approx(0.0)
+    assert brier_score([0, 1], [0.5, 0.5]) == pytest.approx(0.25)
+    # (0.2^2 + 0.4^2) / 2
+    assert brier_score([0, 1], [0.2, 0.6]) == pytest.approx(0.1)
+
+
+def test_brier_score_rejects_bad_input():
+    with pytest.raises(ValueError):
+        brier_score([0, 1], [0.5])
+    with pytest.raises(ValueError):
+        brier_score([], [])
+
+
+def test_ece_zero_when_calibrated_and_hand_computed_otherwise():
+    # Bin [0.2, 0.3): mean score 0.25, 1 of 4 fake -> calibrated.
+    y = [1, 0, 0, 0]
+    assert expected_calibration_error(y, [0.25] * 4) == pytest.approx(0.0)
+    # Overconfident: all scored 0.9 but only half are fake -> |0.5 - 0.9| = 0.4
+    assert expected_calibration_error([0, 1, 0, 1], [0.9] * 4) == pytest.approx(0.4)
+    # Two bins, weighted: bin0 {0.05: label 0} -> 0.05 ; bin9 {1.0: label 1, 1.0: label 0} -> 0.5
+    assert expected_calibration_error([0, 1, 0], [0.05, 1.0, 1.0]) == pytest.approx((0.05 + 2 * 0.5) / 3)
+
+
+def test_ece_rejects_bad_input():
+    with pytest.raises(ValueError):
+        expected_calibration_error([0, 1], [0.5, 0.5], n_bins=0)
+    with pytest.raises(ValueError):
+        expected_calibration_error([], [])
