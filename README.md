@@ -55,7 +55,7 @@ uvicorn main:app --reload
 VOICEGUARD_THRESHOLD=0.42 uvicorn main:app   # varsayılan EER eşiği
 curl -F file=@ornek.wav "http://127.0.0.1:8000/predict?threshold=0.42"
 
-# Testler (veri seti gerekmez, sentetik ses kullanır)
+# Testler (veri seti gerekmez, sentetik ses kullanır; GitHub Actions her push'ta CPU torch ile çalıştırır)
 pytest -q
 ```
 
