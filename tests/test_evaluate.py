@@ -14,8 +14,10 @@ from evaluate import (
     equal_error_rate,
     expected_calibration_error,
     format_confusion_matrix,
+    misclassified_rows,
     roc_auc,
     roc_curve,
+    save_errors_csv,
     save_roc_plot,
 )
 from infer import LABELS
@@ -227,3 +229,30 @@ def test_ece_rejects_bad_input():
         expected_calibration_error([0, 1], [0.5, 0.5], n_bins=0)
     with pytest.raises(ValueError):
         expected_calibration_error([], [])
+
+
+def test_misclassified_rows_lists_only_errors_most_confident_first():
+    paths = ["a.wav", "b.wav", "c.wav", "d.wav"]
+    y_true = [0, 0, 1, 1]
+    y_pred = [0, 1, 0, 1]
+    y_score = [0.1, 0.6, 0.05, 0.9]
+    rows = misclassified_rows(paths, y_true, y_pred, y_score)
+    assert [r["path"] for r in rows] == ["c.wav", "b.wav"]  # 0.95 confident real vs 0.6 fake
+    assert rows[0] == {"path": "c.wav", "true": "fake", "pred": "real",
+                       "fake_proba": 0.05, "confidence": 0.95}
+    assert rows[1] == {"path": "b.wav", "true": "real", "pred": "fake",
+                       "fake_proba": 0.6, "confidence": 0.6}
+
+
+def test_misclassified_rows_rejects_length_mismatch():
+    with pytest.raises(ValueError):
+        misclassified_rows(["a.wav"], [0, 1], [0, 1], [0.1, 0.9])
+
+
+def test_save_errors_csv_creates_folder(tmp_path):
+    out = tmp_path / "reports" / "errors.csv"
+    save_errors_csv([{"path": "x.wav", "true": "fake", "pred": "real",
+                      "fake_proba": 0.2, "confidence": 0.8}], str(out))
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "path,true,pred,fake_proba,confidence"
+    assert lines[1] == "x.wav,fake,real,0.2,0.8"

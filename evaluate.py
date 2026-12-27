@@ -4,11 +4,14 @@ Kullanım:
     python evaluate.py --data-dir data_test --checkpoint checkpoints/voiceguard.pt [--roc-plot roc.png]
     python evaluate.py --data-dir data_test --threshold 0.42   # metrikleri EER eşiğiyle hesapla
     python evaluate.py --data-dir data_test --bootstrap 1000   # ROC-AUC ve EER için %95 güven aralığı
+    python evaluate.py --data-dir data_test --errors-csv errors.csv   # yanlış sınıflanan dosyalar
 
 `--data-dir` eğitimde kullanılmamış, aynı yapıda (real/, fake/) bir klasör olmalı.
 """
 import argparse
+import csv
 import json
+import os
 from typing import Callable, Dict, Optional, Sequence, Tuple
 
 import numpy as np
@@ -238,6 +241,44 @@ def apply_threshold(y_score: Sequence[float], threshold: Optional[float] = None)
     return (scores >= threshold).astype(np.int64)
 
 
+def misclassified_rows(paths: Sequence[str], y_true: Sequence[int], y_pred: Sequence[int],
+                       y_score: Sequence[float], labels: Dict[int, str] = LABELS) -> list:
+    """List the samples the model got wrong, most confident mistakes first.
+
+    Each row has the file path, true and predicted label and the fake probability.
+    ``confidence`` is the probability the model gave to its (wrong) prediction, so the
+    top rows are the files worth listening to first during error analysis.
+    """
+    if not len(paths) == len(y_true) == len(y_pred) == len(y_score):
+        raise ValueError("paths, y_true, y_pred and y_score must have the same length")
+    rows = []
+    for path, t, p, s in zip(paths, y_true, y_pred, y_score):
+        if int(t) == int(p):
+            continue
+        s = float(s)
+        rows.append({
+            "path": str(path),
+            "true": labels[int(t)],
+            "pred": labels[int(p)],
+            "fake_proba": round(s, 6),
+            "confidence": round(s if int(p) == 1 else 1.0 - s, 6),
+        })
+    rows.sort(key=lambda r: r["confidence"], reverse=True)
+    return rows
+
+
+def save_errors_csv(rows: list, path: str) -> None:
+    """Write ``misclassified_rows`` output to CSV, creating the parent folder if needed."""
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    fields = ["path", "true", "pred", "fake_proba", "confidence"]
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 @torch.no_grad()
 def collect_predictions(model: torch.nn.Module, loader: DataLoader, device: str = "cpu",
                         return_scores: bool = False):
@@ -273,6 +314,9 @@ def main() -> None:
     parser.add_argument("--bootstrap", type=int, default=0, metavar="N",
                         help="Report 95%% bootstrap confidence intervals for ROC-AUC and EER "
                              "using N resamples of the test set (e.g. 1000). Default: off")
+    parser.add_argument("--errors-csv", type=str, default=None,
+                        help="Save misclassified files (path, true, pred, fake probability) to CSV, "
+                             "most confident mistakes first, for error analysis")
     args = parser.parse_args()
     if args.bootstrap < 0:
         parser.error("--bootstrap 0 veya pozitif olmalı")
@@ -334,6 +378,12 @@ def main() -> None:
             fpr, tpr, _ = roc_curve(y_true, y_score)
             save_roc_plot(fpr, tpr, metrics["roc_auc"], args.roc_plot)
             print(f"ROC grafiği kaydedildi: {args.roc_plot}")
+
+    if args.errors_csv:
+        paths = [str(p) for p, _ in dataset.samples]  # loader is not shuffled, so order matches
+        rows = misclassified_rows(paths, y_true, y_pred, y_score)
+        save_errors_csv(rows, args.errors_csv)
+        print(f"Yanlış sınıflanan {len(rows)} dosya kaydedildi: {args.errors_csv}")
 
     if args.output_json:
         with open(args.output_json, "w", encoding="utf-8") as f:
