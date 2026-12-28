@@ -5,7 +5,7 @@ from torch.utils.data import TensorDataset
 
 import json
 
-from train import EarlyStopping, class_counts, save_history, split_dataset
+from train import EarlyStopping, balanced_class_weights, class_counts, save_history, split_dataset
 
 
 def _toy_dataset(n: int = 20) -> TensorDataset:
@@ -103,3 +103,26 @@ def test_voice_dataset_exposes_labels_without_loading_audio(tmp_path):
         for i in range(n):
             (tmp_path / folder / f"{i}.wav").write_bytes(b"")  # never decoded
     assert VoiceDataset(str(tmp_path)).labels == [0, 0, 1, 1, 1]
+
+
+def test_balanced_class_weights_are_one_for_balanced_split():
+    labels = [0, 0, 1, 1]
+    assert balanced_class_weights(labels, range(4)).tolist() == [1.0, 1.0]
+
+
+def test_balanced_class_weights_upweight_minority_class():
+    labels = [0] * 9 + [1]
+    weights = balanced_class_weights(labels, range(10))
+    assert weights.tolist() == pytest.approx([10 / 18, 5.0])
+    assert weights[1] / weights[0] == pytest.approx(9.0)
+
+
+def test_balanced_class_weights_only_count_given_indices():
+    labels = [0, 0, 0, 1, 1, 1]
+    # indices 0, 1, 3 -> 2 real, 1 fake
+    assert balanced_class_weights(labels, [0, 1, 3]).tolist() == pytest.approx([0.75, 1.5])
+
+
+def test_balanced_class_weights_reject_missing_class():
+    with pytest.raises(ValueError):
+        balanced_class_weights([0, 0, 0], range(3))

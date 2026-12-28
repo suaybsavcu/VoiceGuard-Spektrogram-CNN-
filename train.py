@@ -2,7 +2,7 @@
 
 Kullanım:
     python train.py --data-dir data --epochs 20 --batch-size 16 [--augment]
-                    [--patience 5] [--history-json history.json]
+                    [--patience 5] [--history-json history.json] [--class-weights]
 """
 import argparse
 import json
@@ -74,6 +74,25 @@ def class_counts(labels: Sequence[int], indices: Sequence[int]) -> dict:
     return {"real": counts.get(0, 0), "fake": counts.get(1, 0)}
 
 
+def balanced_class_weights(labels: Sequence[int], indices: Sequence[int],
+                           num_classes: int = 2) -> torch.Tensor:
+    """Inverse-frequency class weights for ``nn.CrossEntropyLoss(weight=...)``.
+
+    Uses the same formula as scikit-learn's ``class_weight="balanced"``:
+    ``n_samples / (num_classes * count_c)``. Only the training ``indices`` are
+    counted so validation data never influences training. A balanced split gets
+    weights of 1.0; with 90 real / 10 fake, fake mistakes cost 9x more than real
+    ones, so the model cannot reach a low loss by always predicting "real".
+    """
+    counts = Counter(labels[i] for i in indices)
+    missing = [c for c in range(num_classes) if counts.get(c, 0) == 0]
+    if missing:
+        raise ValueError(f"class(es) {missing} have no training samples; cannot weight the loss")
+    n = sum(counts[c] for c in range(num_classes))
+    return torch.tensor([n / (num_classes * counts[c]) for c in range(num_classes)],
+                        dtype=torch.float32)
+
+
 class EarlyStopping:
     """Stop training when the monitored score has not improved for ``patience`` epochs.
 
@@ -123,6 +142,8 @@ def train():
                         help="stop after N epochs without val_acc improvement (0 = disabled)")
     parser.add_argument("--history-json", type=str, default=None,
                         help="save per-epoch train_loss / val_acc to this JSON file")
+    parser.add_argument("--class-weights", action="store_true",
+                        help="weight the loss by inverse class frequency of the training split (for imbalanced data)")
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -146,7 +167,12 @@ def train():
 
     model = VoiceGuardNet(mfcc_dim=40).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
-    criterion = nn.CrossEntropyLoss()
+    if args.class_weights:
+        weights = balanced_class_weights(dataset.labels, train_set.indices)
+        print(f"Sınıf ağırlıkları (real, fake): {[round(w, 3) for w in weights.tolist()]}")
+        criterion = nn.CrossEntropyLoss(weight=weights.to(device))
+    else:
+        criterion = nn.CrossEntropyLoss()
 
     best_val_acc = -1.0  # first epoch always saves a checkpoint
     stopper = EarlyStopping(patience=args.patience)
