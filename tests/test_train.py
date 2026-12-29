@@ -5,7 +5,7 @@ from torch.utils.data import TensorDataset
 
 import json
 
-from train import EarlyStopping, balanced_class_weights, class_counts, save_history, split_dataset
+from train import EarlyStopping, balanced_accuracy, balanced_class_weights, class_counts, save_history, split_dataset
 
 
 def _toy_dataset(n: int = 20) -> TensorDataset:
@@ -126,3 +126,22 @@ def test_balanced_class_weights_only_count_given_indices():
 def test_balanced_class_weights_reject_missing_class():
     with pytest.raises(ValueError):
         balanced_class_weights([0, 0, 0], range(3))
+
+
+def test_balanced_accuracy_exposes_majority_class_guessing():
+    labels = [0] * 9 + [1]
+    always_real = [0] * 10
+    assert balanced_accuracy(always_real, labels) == pytest.approx(0.5)
+    assert balanced_accuracy(labels, labels) == pytest.approx(1.0)
+
+
+def test_balanced_accuracy_averages_per_class_recall():
+    labels = [0, 0, 0, 0, 1, 1]
+    preds = [0, 0, 0, 1, 1, 0]  # real recall 0.75, fake recall 0.5
+    assert balanced_accuracy(preds, labels) == pytest.approx(0.625)
+
+
+def test_balanced_accuracy_skips_missing_class_and_checks_lengths():
+    assert balanced_accuracy([0, 1], [0, 0]) == pytest.approx(0.5)
+    with pytest.raises(ValueError):
+        balanced_accuracy([0], [0, 1])

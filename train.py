@@ -3,6 +3,7 @@
 Kullanım:
     python train.py --data-dir data --epochs 20 --batch-size 16 [--augment]
                     [--patience 5] [--history-json history.json] [--class-weights]
+                    [--monitor val_bal_acc]
 """
 import argparse
 import json
@@ -93,6 +94,24 @@ def balanced_class_weights(labels: Sequence[int], indices: Sequence[int],
                         dtype=torch.float32)
 
 
+def balanced_accuracy(preds: Sequence[int], labels: Sequence[int], num_classes: int = 2) -> float:
+    """Mean per-class recall (``sklearn.metrics.balanced_accuracy_score``).
+
+    Classes with no samples in ``labels`` are skipped. On imbalanced validation
+    data (e.g. 90 real / 10 fake) a model that always says "real" gets 0.90
+    accuracy but only 0.50 balanced accuracy, so it is a safer metric for
+    choosing the checkpoint and for early stopping.
+    """
+    if len(preds) != len(labels):
+        raise ValueError(f"got {len(preds)} predictions for {len(labels)} labels")
+    recalls = []
+    for c in range(num_classes):
+        idx = [i for i, lab in enumerate(labels) if lab == c]
+        if idx:
+            recalls.append(sum(1 for i in idx if preds[i] == c) / len(idx))
+    return sum(recalls) / len(recalls) if recalls else 0.0
+
+
 class EarlyStopping:
     """Stop training when the monitored score has not improved for ``patience`` epochs.
 
@@ -139,11 +158,14 @@ def train():
     parser.add_argument("--augment", action="store_true",
                         help="apply speed/pitch/noise/gain/time-shift augmentation to the training split only")
     parser.add_argument("--patience", type=int, default=0,
-                        help="stop after N epochs without val_acc improvement (0 = disabled)")
+                        help="stop after N epochs without improvement of --monitor (0 = disabled)")
     parser.add_argument("--history-json", type=str, default=None,
-                        help="save per-epoch train_loss / val_acc to this JSON file")
+                        help="save per-epoch train_loss / val_acc / val_bal_acc to this JSON file")
     parser.add_argument("--class-weights", action="store_true",
                         help="weight the loss by inverse class frequency of the training split (for imbalanced data)")
+    parser.add_argument("--monitor", choices=["val_acc", "val_bal_acc"], default="val_acc",
+                        help="validation metric for checkpoint selection and early stopping "
+                             "(val_bal_acc = mean per-class recall, better for imbalanced data)")
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -174,7 +196,7 @@ def train():
     else:
         criterion = nn.CrossEntropyLoss()
 
-    best_val_acc = -1.0  # first epoch always saves a checkpoint
+    best_score = -1.0  # first epoch always saves a checkpoint
     stopper = EarlyStopping(patience=args.patience)
     history = []
 
@@ -192,36 +214,40 @@ def train():
 
         # Doğrulama
         model.eval()
-        correct, total = 0, 0
+        all_preds, all_labels = [], []
         with torch.no_grad():
             for mel, mfcc, label in val_loader:
-                mel, mfcc, label = mel.to(device), mfcc.to(device), label.to(device)
+                mel, mfcc = mel.to(device), mfcc.to(device)
                 out = model(mel, mfcc)
-                preds = out.argmax(dim=1)
-                correct += (preds == label).sum().item()
-                total += label.size(0)
+                all_preds.extend(out.argmax(dim=1).cpu().tolist())
+                all_labels.extend(label.tolist())
 
-        val_acc = correct / total if total > 0 else 0.0
+        total = len(all_labels)
+        val_acc = sum(p == y for p, y in zip(all_preds, all_labels)) / total if total > 0 else 0.0
+        val_bal_acc = balanced_accuracy(all_preds, all_labels)
         train_loss = total_loss / len(train_loader)
-        print(f"Epoch {epoch+1}/{args.epochs} - loss: {train_loss:.4f} - val_acc: {val_acc:.4f}")
-        history.append({"epoch": epoch + 1, "train_loss": train_loss, "val_acc": val_acc})
+        print(f"Epoch {epoch+1}/{args.epochs} - loss: {train_loss:.4f} - val_acc: {val_acc:.4f}"
+              f" - val_bal_acc: {val_bal_acc:.4f}")
+        history.append({"epoch": epoch + 1, "train_loss": train_loss, "val_acc": val_acc,
+                        "val_bal_acc": val_bal_acc})
+        score = val_bal_acc if args.monitor == "val_bal_acc" else val_acc
 
-        if val_acc > best_val_acc:
-            best_val_acc = val_acc
+        if score > best_score:
+            best_score = score
             out_dir = os.path.dirname(args.output)
             if out_dir:
                 os.makedirs(out_dir, exist_ok=True)
             torch.save(model.state_dict(), args.output)
-            print(f"  -> Yeni en iyi model kaydedildi (val_acc={val_acc:.4f})")
+            print(f"  -> Yeni en iyi model kaydedildi ({args.monitor}={score:.4f})")
 
-        if stopper.step(val_acc):
-            print(f"Erken durdurma: {args.patience} epoch boyunca val_acc iyileşmedi")
+        if stopper.step(score):
+            print(f"Erken durdurma: {args.patience} epoch boyunca {args.monitor} iyileşmedi")
             break
 
     if args.history_json:
         save_history(history, args.history_json)
         print(f"Eğitim geçmişi kaydedildi: {args.history_json}")
-    print(f"Eğitim tamamlandı. En iyi val_acc: {best_val_acc:.4f}")
+    print(f"Eğitim tamamlandı. En iyi {args.monitor}: {best_score:.4f}")
 
 
 if __name__ == "__main__":
