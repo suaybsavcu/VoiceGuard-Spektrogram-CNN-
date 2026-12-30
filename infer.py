@@ -4,6 +4,7 @@ Kullanım:
     python infer.py ornek.wav
     python infer.py a.wav b.flac --checkpoint checkpoints/voiceguard.pt --json
     python infer.py ornek.wav --threshold 0.42   # evaluate.py'nin raporladığı EER eşiği
+    python infer.py kayitlar/ --json             # klasördeki tüm ses dosyaları (alt klasörler dahil)
 """
 import argparse
 import json
@@ -18,6 +19,27 @@ from model import VoiceGuardNet
 from preprocessing import process_file
 
 LABELS = {0: "real", 1: "fake"}
+AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac"}
+
+
+def expand_inputs(paths: List[str]) -> List[str]:
+    """Expand folders into the audio files they contain (recursively, sorted).
+
+    Plain file paths are kept as given, in order, so missing files are still reported
+    by ``main``. A folder contributes every file whose extension (case-insensitive) is in
+    ``AUDIO_EXTENSIONS``; an empty folder contributes nothing.
+    """
+    expanded: List[str] = []
+    for path in paths:
+        p = Path(path)
+        if p.is_dir():
+            expanded.extend(
+                str(f) for f in sorted(p.rglob("*"))
+                if f.is_file() and f.suffix.lower() in AUDIO_EXTENSIONS
+            )
+        else:
+            expanded.append(path)
+    return expanded
 
 
 def load_model(checkpoint_path: str, device: str = "cpu") -> VoiceGuardNet:
@@ -76,7 +98,7 @@ def predict(
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="VoiceGuard: ses dosyası gerçek mi deepfake mi?")
-    parser.add_argument("files", nargs="+", help="Tahmin edilecek ses dosyaları (.wav, .mp3, .flac)")
+    parser.add_argument("files", nargs="+", help="Tahmin edilecek ses dosyaları (.wav, .mp3, .flac) veya bunları içeren klasörler")
     parser.add_argument("--checkpoint", default="checkpoints/voiceguard.pt", help="Model ağırlık dosyası")
     parser.add_argument("--device", default="cpu", help="cpu veya cuda")
     parser.add_argument("--json", action="store_true", help="Sonuçları JSON olarak yazdır")
@@ -102,8 +124,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Hata: {exc}", file=sys.stderr)
         return 1
 
+    files = expand_inputs(args.files)
+    if not files:
+        print("Hata: verilen yollarda ses dosyası bulunamadı (.wav, .mp3, .flac)", file=sys.stderr)
+        return 1
+
     results, failed = [], False
-    for path in args.files:
+    for path in files:
         if not Path(path).is_file():
             print(f"Hata: dosya bulunamadı: {path}", file=sys.stderr)
             failed = True

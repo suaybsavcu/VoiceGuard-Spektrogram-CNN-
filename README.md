@@ -7,7 +7,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 2. **Model** (`model.py`): 3 katmanlı CNN (Conv → BatchNorm → ReLU → Pool) mel-spektrogramı işler. Ayrı bir küçük MLP MFCC vektörünü işler. İki kol birleştirilip sınıflandırıcıya verilir (real / fake).
 3. **Eğitim** (`train.py`): Adam + CrossEntropy, sabit seed ile tekrarlanabilir ve sınıf bazında katmanlı (stratified) doğrulama ayrımı (varsayılan %15, `--val-ratio`, `--seed`): real/fake oranı eğitim ve doğrulamada aynı kalır, böylece dengesiz veri setlerinde azınlık sınıfı doğrulamadan düşmez; her kümedeki sınıf sayıları eğitim başında yazdırılır. En iyi doğrulama skorundaki model (`--monitor`, varsayılan `val_acc`) `--output` yoluna (varsayılan `checkpoints/voiceguard.pt`) kaydedilir. `--augment` ile sadece eğitim kümesine dalga formu seviyesinde veri artırma uygulanır (`augment.py`: 0.9–1.1x hız değişimi (hız ve pitch birlikte değişir, uzunluk korunur), ±2 yarım ton pitch kaydırma (süre ve konuşma hızı değişmez), 15–35 dB SNR beyaz gürültü, ±6 dB kazanç, %10'a kadar zaman kaydırma); doğrulama kümesi temiz kalır. `--monitor val_bal_acc` ile checkpoint seçimi ve erken durdurma, sınıf bazlı recall'ların ortalaması olan dengeli doğruluğa (balanced accuracy) göre yapılır: 90 real / 10 fake doğrulamada her şeye "real" diyen model 0.90 val_acc ama 0.50 val_bal_acc alır. `--patience N` ile N epoch boyunca izlenen metrik iyileşmezse eğitim erken durur; `--history-json` ile epoch bazlı train_loss / val_acc / val_bal_acc JSON olarak kaydedilir. `--class-weights` ile kayıp fonksiyonu eğitim kümesindeki sınıf frekansının tersiyle ağırlıklandırılır (scikit-learn `class_weight="balanced"` formülü); dengesiz veride model her şeye "real" diyerek düşük kayba ulaşamaz.
 4. **Değerlendirme** (`evaluate.py`): Ayrı bir test klasöründe confusion matrix, accuracy, sınıf bazlı precision / recall / F1, macro F1, ROC-AUC (fake = pozitif sınıf, softmax olasılığı üzerinden) ve ASVspoof'ta standart olan EER (Equal Error Rate; FPR = FNR noktası ve o noktadaki eşik). Olasılıkların kalibrasyonu için Brier skoru ve 10 eşit aralıklı kutuyla ECE (Expected Calibration Error) da raporlanır; `--threshold` ve API bu olasılıklar üzerinden karar verdiği için önemlidir. `--threshold` ile confusion matrix ve precision / recall / F1, argmax yerine verilen fake olasılığı eşiğine (ör. EER eşiği) göre hesaplanır; böylece `infer.py --threshold` ve API ile aynı karar kuralı ölçülür. `--bootstrap N` ile ROC-AUC ve EER için test setini N kez yeniden örnekleyerek %95 bootstrap güven aralığı raporlar (küçük test setlerinde tek bir sayının ne kadar oynak olduğunu gösterir). İstenirse metrikleri JSON (`--output-json`), ROC eğrisini görsel (`--roc-plot roc.png`) olarak kaydeder. `--errors-csv errors.csv` ile yanlış sınıflanan dosyaları (yol, gerçek/tahmin etiketi, fake olasılığı) modelin en emin olduğu hatalar başta olacak şekilde CSV'ye yazar; hata analizine nereden başlanacağını gösterir.
-5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` ve fake olasılığı için karar eşiği `--threshold` (ör. EER eşiği) seçenekleri.
+5. **Çıkarım** (`infer.py`): Bir veya birden fazla dosya ya da klasör (alt klasörlerdeki .wav/.mp3/.flac dosyaları dahil) için etiket ve olasılıklar; `--checkpoint`, `--device`, `--json` ve fake olasılığı için karar eşiği `--threshold` (ör. EER eşiği) seçenekleri.
 6. **API** (`main.py`): FastAPI ile `/predict` endpoint'i (.wav, .mp3, .flac). Karar eşiği istek bazında `?threshold=0.42` ile ya da varsayılan olarak `VOICEGUARD_THRESHOLD` ortam değişkeniyle verilir (ikisi de yoksa argmax). Okunamayan ses dosyaları 422 döner.
 
 ## 📁 Proje Yapısı
@@ -18,7 +18,7 @@ Ses kayıtlarının **gerçek mi yoksa yapay (deepfake) mi** olduğunu sınıfla
 ├── model.py           # VoiceGuardNet: CNN + MFCC füzyonu
 ├── train.py           # eğitim döngüsü
 ├── evaluate.py        # confusion matrix + precision/recall/F1 + ROC-AUC + EER + Brier/ECE
-├── infer.py           # tahmin CLI'ı (çoklu dosya, JSON çıktı)
+├── infer.py           # tahmin CLI'ı (çoklu dosya/klasör, JSON çıktı)
 ├── main.py            # FastAPI servisi
 ├── tests/             # pytest birim testleri
 └── requirements.txt
@@ -52,6 +52,7 @@ python evaluate.py --data-dir data_test --errors-csv errors.csv   # yanlış sı
 python infer.py ornek.wav
 python infer.py a.wav b.flac --checkpoint checkpoints/voiceguard.pt --json
 python infer.py ornek.wav --threshold 0.42   # evaluate.py'nin yazdığı EER eşiğiyle karar ver
+python infer.py kayitlar/ --json             # klasördeki tüm ses dosyaları
 
 # API
 uvicorn main:app --reload

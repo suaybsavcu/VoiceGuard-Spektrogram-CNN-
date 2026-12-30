@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from infer import LABELS, decide_label, load_model, main, predict
+from infer import LABELS, decide_label, expand_inputs, load_model, main, predict
 from model import VoiceGuardNet
 from preprocessing import SAMPLE_RATE
 
@@ -115,3 +115,39 @@ def test_predict_threshold_overrides_argmax(tmp_path):
 def test_cli_rejects_out_of_range_threshold(tmp_path):
     with pytest.raises(SystemExit):
         main([str(tmp_path / "a.wav"), "--threshold", "2"])
+
+
+def test_expand_inputs_walks_folders_and_keeps_files(tmp_path):
+    (tmp_path / "rec" / "sub").mkdir(parents=True)
+    for name in ["rec/b.wav", "rec/a.FLAC", "rec/sub/c.mp3", "rec/notes.txt"]:
+        (tmp_path / name).write_bytes(b"")
+    single = str(tmp_path / "x.wav")  # missing file stays so main can report it
+
+    out = expand_inputs([single, str(tmp_path / "rec")])
+    assert out == [
+        single,
+        str(tmp_path / "rec" / "a.FLAC"),
+        str(tmp_path / "rec" / "b.wav"),
+        str(tmp_path / "rec" / "sub" / "c.mp3"),
+    ]
+
+
+def test_cli_accepts_folder(tmp_path, capsys):
+    ckpt = tmp_path / "voiceguard.pt"
+    torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
+    folder = tmp_path / "rec"
+    folder.mkdir()
+    _write_tone(folder / "a.wav")
+    _write_tone(folder / "b.wav")
+
+    assert main([str(folder), "--checkpoint", str(ckpt), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [r["file"] for r in out] == [str(folder / "a.wav"), str(folder / "b.wav")]
+
+
+def test_cli_fails_for_folder_without_audio(tmp_path, capsys):
+    ckpt = tmp_path / "voiceguard.pt"
+    torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
+    (tmp_path / "empty").mkdir()
+    assert main([str(tmp_path / "empty"), "--checkpoint", str(ckpt)]) == 1
+    assert "ses dosyası bulunamadı" in capsys.readouterr().err
