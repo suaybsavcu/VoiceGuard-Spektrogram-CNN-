@@ -124,3 +124,45 @@ def test_pitch_shift_zero_is_identity_and_negative_raises():
     np.testing.assert_array_equal(pitch_shift(y, np.random.default_rng(0), max_semitones=0.0), y)
     with pytest.raises(ValueError):
         pitch_shift(y, np.random.default_rng(0), max_semitones=-1.0)
+
+
+def _mel(n_mels: int = 128, frames: int = 126) -> np.ndarray:
+    return np.random.default_rng(1).uniform(0.1, 1.0, size=(n_mels, frames)).astype("float32")
+
+
+def test_spec_augment_masks_bands_and_keeps_shape():
+    from augment import spec_augment
+
+    mel = _mel()
+    out = spec_augment(mel, rng=np.random.default_rng(3), n_freq_masks=1, max_freq_width=10,
+                       n_time_masks=1, max_time_width=10)
+    assert out.shape == mel.shape and out.dtype == mel.dtype
+    # Input values are > 0, so every zero comes from a mask.
+    masked_rows = np.where((out == 0).all(axis=1))[0]
+    masked_cols = np.where((out == 0).all(axis=0))[0]
+    assert len(masked_rows) <= 10 and len(masked_cols) <= 10
+    # Masks are contiguous bands.
+    for idx in (masked_rows, masked_cols):
+        if len(idx):
+            assert idx.max() - idx.min() + 1 == len(idx)
+    # Input is not modified in place.
+    assert (mel > 0).all()
+
+
+def test_spec_augment_zero_masks_is_identity_and_widths_are_clipped():
+    from augment import spec_augment
+
+    mel = _mel(8, 5)
+    same = spec_augment(mel, rng=np.random.default_rng(0), n_freq_masks=0, n_time_masks=0)
+    np.testing.assert_array_equal(same, mel)
+    out = spec_augment(mel, rng=np.random.default_rng(0), max_freq_width=100, max_time_width=100)
+    assert out.shape == mel.shape
+
+
+def test_spec_augment_rejects_bad_input():
+    from augment import spec_augment
+
+    with pytest.raises(ValueError):
+        spec_augment(np.zeros((1, 8, 5), dtype="float32"))
+    with pytest.raises(ValueError):
+        spec_augment(_mel(), max_time_width=-1)

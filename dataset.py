@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import Dataset
 
-from augment import augment_waveform
+from augment import augment_waveform, spec_augment
 from preprocessing import audio_to_melspectrogram, extract_mfcc_stats, load_audio
 
 
@@ -18,11 +18,14 @@ class VoiceDataset(Dataset):
         data_dir: root folder containing ``real/`` and ``fake/``.
         augment: if True, apply random waveform augmentation (speed, pitch, noise,
             gain, time shift) before feature extraction. Use only for training.
+        spec_augment: if True, apply SpecAugment frequency/time masking to the
+            mel-spectrogram (the MFCC vector is not masked). Use only for training.
     """
 
-    def __init__(self, data_dir: str, augment: bool = False):
+    def __init__(self, data_dir: str, augment: bool = False, spec_augment: bool = False):
         self.data_dir = Path(data_dir)
         self.augment = augment
+        self.spec_augment = spec_augment
         self.samples = []
         for label, folder in enumerate(["real", "fake"]):  # real=0, fake=1
             for f in sorted((self.data_dir / folder).glob("*.wav")):
@@ -43,6 +46,8 @@ class VoiceDataset(Dataset):
             y = augment_waveform(y)
         mel = audio_to_melspectrogram(y)
         mfcc_stats = extract_mfcc_stats(y)
+        if self.spec_augment:
+            mel = spec_augment(mel)
         mel_tensor = torch.tensor(mel).unsqueeze(0)  # (1, n_mels, time)
         mfcc_tensor = torch.tensor(mfcc_stats)
         return mel_tensor, mfcc_tensor, torch.tensor(label, dtype=torch.long)

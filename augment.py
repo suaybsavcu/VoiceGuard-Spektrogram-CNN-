@@ -115,3 +115,41 @@ def augment_waveform(
     if rng.random() < p:
         out = time_shift(out, rng)
     return out
+
+
+def spec_augment(
+    mel: np.ndarray,
+    rng: Optional[np.random.Generator] = None,
+    n_freq_masks: int = 2,
+    max_freq_width: int = 16,
+    n_time_masks: int = 2,
+    max_time_width: int = 20,
+    fill_value: float = 0.0,
+) -> np.ndarray:
+    """SpecAugment-style frequency and time masking on a (n_mels, time) spectrogram.
+
+    Each mask zeroes (``fill_value``) a random band of up to ``max_freq_width``
+    mel bins or ``max_time_width`` frames. Unlike the waveform augmentations,
+    this works on the feature the CNN sees, so the model cannot rely on a
+    single narrow frequency band (a common shortcut on deepfake data, e.g.
+    vocoder artifacts in one band). Only the mel branch is masked; the MFCC
+    statistics stay untouched. Widths are clipped to the spectrogram size.
+    """
+    if mel.ndim != 2:
+        raise ValueError(f"expected a 2D (n_mels, time) array, got shape {mel.shape}")
+    for name, value in [("n_freq_masks", n_freq_masks), ("max_freq_width", max_freq_width),
+                        ("n_time_masks", n_time_masks), ("max_time_width", max_time_width)]:
+        if value < 0:
+            raise ValueError(f"{name} must be >= 0, got {value}")
+    rng = rng if rng is not None else np.random.default_rng()
+    out = mel.copy()
+    n_mels, n_frames = out.shape
+    for _ in range(n_freq_masks):
+        width = int(rng.integers(0, min(max_freq_width, n_mels) + 1))
+        start = int(rng.integers(0, n_mels - width + 1))
+        out[start:start + width, :] = fill_value
+    for _ in range(n_time_masks):
+        width = int(rng.integers(0, min(max_time_width, n_frames) + 1))
+        start = int(rng.integers(0, n_frames - width + 1))
+        out[:, start:start + width] = fill_value
+    return out

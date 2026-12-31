@@ -1,7 +1,7 @@
 """VoiceGuard - Eğitim betiği.
 
 Kullanım:
-    python train.py --data-dir data --epochs 20 --batch-size 16 [--augment]
+    python train.py --data-dir data --epochs 20 --batch-size 16 [--augment] [--spec-augment]
                     [--patience 5] [--history-json history.json] [--class-weights]
                     [--monitor val_bal_acc]
 """
@@ -157,6 +157,8 @@ def train():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--augment", action="store_true",
                         help="apply speed/pitch/noise/gain/time-shift augmentation to the training split only")
+    parser.add_argument("--spec-augment", action="store_true",
+                        help="apply SpecAugment frequency/time masking to training mel-spectrograms only")
     parser.add_argument("--patience", type=int, default=0,
                         help="stop after N epochs without improvement of --monitor (0 = disabled)")
     parser.add_argument("--history-json", type=str, default=None,
@@ -179,10 +181,13 @@ def train():
     train_set, val_set = split_dataset(dataset, args.val_ratio, args.seed)
     print(f"Eğitim: {class_counts(dataset.labels, train_set.indices)}  "
           f"Doğrulama: {class_counts(dataset.labels, val_set.indices)} (sınıf oranı korunur)")
-    if args.augment:
+    if args.augment or args.spec_augment:
         # Same indices, but read through an augmenting dataset; val stays clean.
-        train_set = Subset(VoiceDataset(args.data_dir, augment=True), train_set.indices)
-        print("Veri artırma açık (sadece eğitim kümesi)")
+        train_set = Subset(VoiceDataset(args.data_dir, augment=args.augment,
+                                        spec_augment=args.spec_augment), train_set.indices)
+        enabled = [name for name, on in [("dalga formu", args.augment),
+                                         ("SpecAugment", args.spec_augment)] if on]
+        print(f"Veri artırma açık: {', '.join(enabled)} (sadece eğitim kümesi)")
 
     train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True)
     val_loader = DataLoader(val_set, batch_size=args.batch_size)
