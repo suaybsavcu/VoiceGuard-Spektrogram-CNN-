@@ -145,3 +145,51 @@ def test_balanced_accuracy_skips_missing_class_and_checks_lengths():
     assert balanced_accuracy([0, 1], [0, 0]) == pytest.approx(0.5)
     with pytest.raises(ValueError):
         balanced_accuracy([0], [0, 1])
+
+
+def _optimizer(lr: float = 1e-3):
+    return torch.optim.Adam([torch.nn.Parameter(torch.zeros(1))], lr=lr)
+
+
+def test_no_scheduler_keeps_lr_constant():
+    from train import build_scheduler, current_lr, scheduler_step
+    opt = _optimizer()
+    sched = build_scheduler(opt, "none")
+    assert sched is None
+    for _ in range(5):
+        scheduler_step(sched, 0.5)
+    assert current_lr(opt) == pytest.approx(1e-3)
+
+
+def test_plateau_scheduler_halves_lr_after_stalled_epochs():
+    from train import build_scheduler, current_lr, scheduler_step
+    opt = _optimizer()
+    sched = build_scheduler(opt, "plateau", factor=0.5, patience=2)
+    scheduler_step(sched, 0.6)  # best
+    scheduler_step(sched, 0.7)  # improvement
+    assert current_lr(opt) == pytest.approx(1e-3)
+    scheduler_step(sched, 0.7)  # 1 bad epoch
+    scheduler_step(sched, 0.65)  # 2 bad epochs
+    assert current_lr(opt) == pytest.approx(1e-3)
+    scheduler_step(sched, 0.65)  # 3rd bad epoch > patience -> reduce
+    assert current_lr(opt) == pytest.approx(5e-4)
+
+
+def test_cosine_scheduler_decays_to_zero():
+    from train import build_scheduler, current_lr, scheduler_step
+    opt = _optimizer()
+    sched = build_scheduler(opt, "cosine", epochs=4)
+    lrs = []
+    for _ in range(4):
+        opt.step()
+        scheduler_step(sched, 0.0)
+        lrs.append(current_lr(opt))
+    assert lrs == sorted(lrs, reverse=True)
+    assert lrs[1] == pytest.approx(5e-4)
+    assert lrs[-1] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_unknown_scheduler_raises():
+    from train import build_scheduler
+    with pytest.raises(ValueError):
+        build_scheduler(_optimizer(), "step")

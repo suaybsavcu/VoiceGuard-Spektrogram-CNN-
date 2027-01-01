@@ -3,7 +3,7 @@
 Kullanım:
     python train.py --data-dir data --epochs 20 --batch-size 16 [--augment] [--spec-augment]
                     [--patience 5] [--history-json history.json] [--class-weights]
-                    [--monitor val_bal_acc]
+                    [--monitor val_bal_acc] [--lr-scheduler plateau]
 """
 import argparse
 import json
@@ -137,6 +137,44 @@ class EarlyStopping:
         return self.patience > 0 and self.bad_epochs >= self.patience
 
 
+def build_scheduler(optimizer, name: str = "none", epochs: int = 20,
+                    factor: float = 0.5, patience: int = 2):
+    """Learning-rate scheduler for ``train.py``.
+
+    * ``"none"``: constant learning rate (returns None).
+    * ``"plateau"``: ``ReduceLROnPlateau`` in ``max`` mode; multiplies the LR by
+      ``factor`` when the monitored validation score has not improved for
+      ``patience`` epochs. Call ``scheduler.step(score)`` after validation.
+    * ``"cosine"``: ``CosineAnnealingLR`` over ``epochs`` epochs, from the start
+      LR down to 0. Call ``scheduler.step()`` once per epoch.
+    """
+    if name == "none":
+        return None
+    if name == "plateau":
+        return torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="max", factor=factor, patience=patience)
+    if name == "cosine":
+        if epochs < 1:
+            raise ValueError(f"epochs must be >= 1 for the cosine scheduler, got {epochs}")
+        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+    raise ValueError(f"unknown lr scheduler {name!r}; expected none, plateau or cosine")
+
+
+def scheduler_step(scheduler, score: float) -> None:
+    """Advance ``scheduler`` by one epoch (plateau schedulers need the val score)."""
+    if scheduler is None:
+        return
+    if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
+        scheduler.step(score)
+    else:
+        scheduler.step()
+
+
+def current_lr(optimizer) -> float:
+    """Learning rate of the first parameter group (the one used for logging)."""
+    return float(optimizer.param_groups[0]["lr"])
+
+
 def save_history(history: list, path: str) -> None:
     """Write per-epoch metrics (list of dicts) to ``path`` as JSON."""
     out_dir = os.path.dirname(path)
@@ -162,12 +200,15 @@ def train():
     parser.add_argument("--patience", type=int, default=0,
                         help="stop after N epochs without improvement of --monitor (0 = disabled)")
     parser.add_argument("--history-json", type=str, default=None,
-                        help="save per-epoch train_loss / val_acc / val_bal_acc to this JSON file")
+                        help="save per-epoch train_loss / val_acc / val_bal_acc / lr to this JSON file")
     parser.add_argument("--class-weights", action="store_true",
                         help="weight the loss by inverse class frequency of the training split (for imbalanced data)")
     parser.add_argument("--monitor", choices=["val_acc", "val_bal_acc"], default="val_acc",
                         help="validation metric for checkpoint selection and early stopping "
                              "(val_bal_acc = mean per-class recall, better for imbalanced data)")
+    parser.add_argument("--lr-scheduler", choices=["none", "plateau", "cosine"], default="none",
+                        help="plateau = halve the LR after 2 epochs without --monitor improvement; "
+                             "cosine = cosine decay to 0 over --epochs (default: constant LR)")
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -200,6 +241,7 @@ def train():
         criterion = nn.CrossEntropyLoss(weight=weights.to(device))
     else:
         criterion = nn.CrossEntropyLoss()
+    scheduler = build_scheduler(optimizer, args.lr_scheduler, epochs=args.epochs)
 
     best_score = -1.0  # first epoch always saves a checkpoint
     stopper = EarlyStopping(patience=args.patience)
@@ -231,11 +273,13 @@ def train():
         val_acc = sum(p == y for p, y in zip(all_preds, all_labels)) / total if total > 0 else 0.0
         val_bal_acc = balanced_accuracy(all_preds, all_labels)
         train_loss = total_loss / len(train_loader)
+        lr = current_lr(optimizer)
         print(f"Epoch {epoch+1}/{args.epochs} - loss: {train_loss:.4f} - val_acc: {val_acc:.4f}"
-              f" - val_bal_acc: {val_bal_acc:.4f}")
+              f" - val_bal_acc: {val_bal_acc:.4f} - lr: {lr:.2e}")
         history.append({"epoch": epoch + 1, "train_loss": train_loss, "val_acc": val_acc,
-                        "val_bal_acc": val_bal_acc})
+                        "val_bal_acc": val_bal_acc, "lr": lr})
         score = val_bal_acc if args.monitor == "val_bal_acc" else val_acc
+        scheduler_step(scheduler, score)
 
         if score > best_score:
             best_score = score
