@@ -62,3 +62,29 @@ def test_process_file_end_to_end(tmp_path):
     mel, mfcc = process_file(_write_sine(tmp_path / "tone.wav", 3.0))
     assert mel.shape == (N_MELS, EXPECTED_FRAMES)
     assert mfcc.shape == (40,)
+
+
+def test_split_segments_pads_last_and_drops_tiny_tail():
+    from preprocessing import split_segments
+
+    y = np.ones(int(SAMPLE_RATE * 8.5), dtype=np.float32)  # 4 + 4 + 0.5 sn
+    segs = split_segments(y)
+    assert len(segs) == 2  # 0.5 sn'lik kuyruk (< 1 sn) atılır
+    assert all(len(s) == TARGET_LEN for s in segs)
+
+    segs = split_segments(np.ones(int(SAMPLE_RATE * 9.5), dtype=np.float32))
+    assert len(segs) == 3 and segs[-1][-1] == 0.0  # son pencere sıfırla doldurulur
+
+    short = split_segments(np.ones(SAMPLE_RATE // 4, dtype=np.float32))
+    assert len(short) == 1 and len(short[0]) == TARGET_LEN
+
+
+def test_process_file_segments_covers_whole_file(tmp_path):
+    from preprocessing import process_file_segments
+
+    path = _write_sine(tmp_path / "long.wav", seconds=12.0)
+    feats = process_file_segments(path)
+    assert len(feats) == 3
+    mel, mfcc = feats[0]
+    assert mel.shape == (N_MELS, EXPECTED_FRAMES) and mfcc.shape == (40,)
+    assert len(process_file_segments(path, max_segments=1)) == 1

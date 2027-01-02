@@ -5,6 +5,7 @@ Kullanım:
     python infer.py a.wav b.flac --checkpoint checkpoints/voiceguard.pt --json
     python infer.py ornek.wav --threshold 0.42   # evaluate.py'nin raporladığı EER eşiği
     python infer.py kayitlar/ --json             # klasördeki tüm ses dosyaları (alt klasörler dahil)
+    python infer.py uzun_kayit.wav --segments    # tüm kaydı 4 sn'lik pencerelerde tahmin et
 """
 import argparse
 import json
@@ -12,11 +13,12 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 
 from model import VoiceGuardNet
-from preprocessing import process_file
+from preprocessing import DURATION, process_file, process_file_segments
 
 LABELS = {0: "real", 1: "fake"}
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac"}
@@ -96,6 +98,42 @@ def predict(
     }
 
 
+def predict_segments(
+    file_path: str,
+    model: VoiceGuardNet,
+    device: str = "cpu",
+    threshold: Optional[float] = None,
+    max_segments: int = 0,
+) -> dict:
+    """Predict a whole recording by scoring every ``DURATION``-second window.
+
+    ``predict`` only sees the first window, so a long clip with a spliced-in fake part can
+    be missed. Here all windows go through the model in one batch; the decision uses the
+    mean fake probability (same ``decide_label`` rule), and the per-window probabilities
+    plus their maximum are returned so a single suspicious window stays visible.
+    """
+    feats = process_file_segments(file_path, max_segments=max_segments)
+    mel = torch.tensor(np.stack([m for m, _ in feats])).unsqueeze(1).to(device)    # (N,1,H,W)
+    mfcc = torch.tensor(np.stack([f for _, f in feats])).to(device)                 # (N, 40)
+
+    with torch.no_grad():
+        probs = F.softmax(model(mel, mfcc), dim=1)
+
+    fake = probs[:, 1].cpu().numpy()
+    mean_fake = float(fake.mean())
+    pred_idx = decide_label(mean_fake, threshold)
+    mean_probs = {"real": 1.0 - mean_fake, "fake": mean_fake}
+    return {
+        "label": LABELS[pred_idx],
+        "confidence": mean_probs[LABELS[pred_idx]],
+        "probabilities": mean_probs,
+        "segments": len(feats),
+        "segment_seconds": DURATION,
+        "segment_fake_probs": [float(p) for p in fake],
+        "max_fake_prob": float(fake.max()),
+    }
+
+
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="VoiceGuard: ses dosyası gerçek mi deepfake mi?")
     parser.add_argument("files", nargs="+", help="Tahmin edilecek ses dosyaları (.wav, .mp3, .flac) veya bunları içeren klasörler")
@@ -109,7 +147,24 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Fake olasılığı için karar eşiği (0-1). Verilmezse argmax kullanılır; "
         "evaluate.py'nin raporladığı EER eşiği burada kullanılabilir.",
     )
+    parser.add_argument(
+        "--segments",
+        action="store_true",
+        help=f"Kaydın tamamını {DURATION} sn'lik pencerelere bölüp her birini tahmin et; karar "
+        "ortalama fake olasılığıyla verilir (varsayılan: yalnızca ilk pencere).",
+    )
+    parser.add_argument(
+        "--max-segments",
+        type=int,
+        default=0,
+        metavar="N",
+        help="--segments ile en fazla ilk N pencere (0 = hepsi)",
+    )
     args = parser.parse_args(argv)
+    if args.max_segments < 0:
+        parser.error("--max-segments negatif olamaz")
+    if args.max_segments and not args.segments:
+        parser.error("--max-segments yalnızca --segments ile kullanılabilir")
     if args.threshold is not None and not 0.0 <= args.threshold <= 1.0:
         parser.error("--threshold 0 ile 1 arasında olmalı")
     return args
@@ -135,10 +190,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Hata: dosya bulunamadı: {path}", file=sys.stderr)
             failed = True
             continue
-        result = predict(path, model, device=args.device, threshold=args.threshold)
+        if args.segments:
+            result = predict_segments(path, model, device=args.device, threshold=args.threshold,
+                                      max_segments=args.max_segments)
+        else:
+            result = predict(path, model, device=args.device, threshold=args.threshold)
         results.append({"file": path, **result})
         if not args.json:
-            print(f"{path}: {result['label']} (güven: {result['confidence']:.2%})")
+            line = f"{path}: {result['label']} (güven: {result['confidence']:.2%})"
+            if args.segments:
+                line += (f" [{result['segments']} pencere, en yüksek fake olasılığı: "
+                         f"{result['max_fake_prob']:.2%}]")
+            print(line)
 
     if args.json:
         print(json.dumps(results, indent=2, ensure_ascii=False))

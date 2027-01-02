@@ -43,6 +43,41 @@ def process_file(path: str):
     return mel, mfcc_stats
 
 
+def split_segments(y: np.ndarray, sr: int = SAMPLE_RATE, duration: int = DURATION,
+                   min_seconds: float = 1.0) -> list:
+    """Split a full-length signal into consecutive fixed-length windows of ``duration`` seconds.
+
+    The last window is zero-padded like ``load_audio``. A trailing piece shorter than
+    ``min_seconds`` is dropped (it would be mostly padding), unless it is the only piece,
+    so even a very short clip yields exactly one window.
+    """
+    win = sr * duration
+    if len(y) == 0:
+        return [np.zeros(win, dtype=np.float32)]
+    segments = []
+    for start in range(0, len(y), win):
+        piece = y[start:start + win]
+        if segments and len(piece) < min_seconds * sr:
+            break
+        if len(piece) < win:
+            piece = np.pad(piece, (0, win - len(piece)))
+        segments.append(piece.astype(np.float32))
+    return segments
+
+
+def process_file_segments(path: str, max_segments: int = 0):
+    """Like ``process_file`` but for the whole recording, not only its first ``DURATION`` seconds.
+
+    Returns a list of (mel_spektrogram, mfcc_vektoru) pairs, one per ``DURATION``-second
+    window (see ``split_segments``). ``max_segments > 0`` keeps only the first N windows.
+    """
+    y, _ = librosa.load(path, sr=SAMPLE_RATE)
+    segments = split_segments(y)
+    if max_segments > 0:
+        segments = segments[:max_segments]
+    return [(audio_to_melspectrogram(seg), extract_mfcc_stats(seg)) for seg in segments]
+
+
 if __name__ == "__main__":
     import sys
     mel, mfcc = process_file(sys.argv[1])

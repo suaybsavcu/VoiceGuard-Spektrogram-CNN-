@@ -151,3 +151,33 @@ def test_cli_fails_for_folder_without_audio(tmp_path, capsys):
     (tmp_path / "empty").mkdir()
     assert main([str(tmp_path / "empty"), "--checkpoint", str(ckpt)]) == 1
     assert "ses dosyası bulunamadı" in capsys.readouterr().err
+
+
+def test_predict_segments_scores_every_window(tmp_path):
+    from infer import predict_segments
+
+    wav = tmp_path / "long.wav"
+    _write_tone(wav, seconds=10)  # 4 + 4 + 2 sn -> 3 pencere
+    model = VoiceGuardNet(mfcc_dim=40).eval()
+    result = predict_segments(str(wav), model)
+    assert result["segments"] == 3
+    assert len(result["segment_fake_probs"]) == 3
+    assert result["max_fake_prob"] == pytest.approx(max(result["segment_fake_probs"]))
+    assert result["probabilities"]["fake"] == pytest.approx(np.mean(result["segment_fake_probs"]))
+    assert result["label"] == LABELS[decide_label(result["probabilities"]["fake"])]
+
+    capped = predict_segments(str(wav), model, max_segments=2)
+    assert capped["segments"] == 2
+
+
+def test_cli_segments_json_and_validation(tmp_path, capsys):
+    ckpt = tmp_path / "voiceguard.pt"
+    torch.save(VoiceGuardNet(mfcc_dim=40).state_dict(), ckpt)
+    wav = tmp_path / "a.wav"
+    _write_tone(wav, seconds=9)
+    assert main([str(wav), "--checkpoint", str(ckpt), "--json", "--segments"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out[0]["segments"] == 3 and out[0]["segment_seconds"] == 4
+
+    with pytest.raises(SystemExit):
+        main([str(wav), "--checkpoint", str(ckpt), "--max-segments", "2"])
